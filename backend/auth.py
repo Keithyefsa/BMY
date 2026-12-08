@@ -129,19 +129,56 @@ def login():
 
 @auth.route("/verify", methods=["GET"])
 def verify_token():
+    
+@auth.route("/verify", methods=["GET"])
+def verify_token():
     header = request.headers.get("Authorization", "")
 
     if not header.startswith("Bearer "):
-        return jsonify({"error": "Authentication token is required."}), 401
+        return jsonify({
+            "error": "Authentication token is required."
+        }), 401
 
     token = header[7:].strip()
 
     try:
-        payload = get_serializer().loads(token, max_age=TOKEN_MAX_AGE)
+        payload = get_serializer().loads(
+            token,
+            max_age=TOKEN_MAX_AGE
+        )
+
+        user_id = payload.get("user_id")
+
+        with get_db_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    SELECT user_id, full_name, email,
+                           account_status, must_change_password
+                    FROM app_users
+                    WHERE user_id = %s
+                    LIMIT 1
+                """, (user_id,))
+
+                user = cursor.fetchone()
+
+        if not user:
+            return jsonify({
+                "error": "Account no longer exists."
+            }), 401
+
+        if user[3] != "active":
+            return jsonify({
+                "error": "This account is not active."
+            }), 403
 
         return jsonify({
             "status": "valid",
-            "user_id": payload["user_id"]
+            "user": {
+                "user_id": user[0],
+                "full_name": user[1],
+                "email": user[2],
+                "must_change_password": user[4]
+            }
         }), 200
 
     except SignatureExpired:
@@ -149,5 +186,13 @@ def verify_token():
             "error": "Session expired. Please log in again."
         }), 401
 
-    except (BadSignature, KeyError, TypeError):
-        return jsonify({"error": "Invalid authentication token."}), 401
+    except (BadSignature, KeyError, TypeError, AttributeError):
+        return jsonify({
+            "error": "Invalid authentication token."
+        }), 401
+
+    except Exception:
+        auth.logger.exception("Token verification failed")
+        return jsonify({
+            "error": "Unable to verify session."
+        }), 500
