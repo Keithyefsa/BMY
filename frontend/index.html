@@ -1,9 +1,93 @@
-<!DOCTYPE html>
-<html>
+<!doctype html>
+<html lang="en">
 <head>
-    <title>BMY</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1220">
+  <title>BMY | Business Management by Yefsa</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <h1>BMY Frontend</h1>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="BMY home">
+        <span class="brand-mark">B</span>
+        <span>BMY<small>BUSINESS MANAGEMENT</small></span>
+      </a>
+      <div class="topbar-right">
+        <span class="connection"><i></i> API connected</span>
+        <button id="logoutBtn" class="button button-quiet hidden" type="button">Sign out</button>
+      </div>
+    </header>
+
+    <main>
+      <section id="loginView" class="auth-layout">
+        <div class="intro">
+          <span class="eyebrow">BUSINESS MANAGEMENT BY YEFSA</span>
+          <h1>Run your business.<br><span>Know your numbers.</span></h1>
+          <p>One workspace for the people, products and daily operations that keep your business moving.</p>
+          <div class="intro-points">
+            <div><span class="point-icon">✓</span> Your business data in one place</div>
+            <div><span class="point-icon">✓</span> Role-aware account access</div>
+            <div><span class="point-icon">✓</span> Built for everyday business operations</div>
+          </div>
+        </div>
+
+        <form id="loginForm" class="panel login-panel">
+          <div class="panel-heading">
+            <span class="eyebrow">WELCOME BACK</span>
+            <h2>Sign in to BMY</h2>
+            <p>Enter your account details to continue.</p>
+          </div>
+          <label for="email">Email address</label>
+          <input id="email" name="email" type="email" autocomplete="username" placeholder="you@example.com" required>
+          <label for="password">Password</label>
+          <div class="password-wrap">
+            <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Enter your password" required>
+            <button id="togglePassword" class="show-password" type="button" aria-label="Show password">Show</button>
+          </div>
+          <button id="loginBtn" class="button button-primary button-full" type="submit">Sign in <span>→</span></button>
+          <p id="loginMessage" class="message" role="status" aria-live="polite"></p>
+          <div class="secure-note"><span>▣</span> Secure sign-in · Sessions expire after 12 hours</div>
+        </form>
+      </section>
+
+      <section id="businessView" class="content-view hidden">
+        <div class="page-heading">
+          <div><span class="eyebrow">YOUR WORKSPACE</span><h1>Select a business</h1><p>Choose the business you want to manage.</p></div>
+        </div>
+        <div id="businessList" class="business-grid"></div>
+        <p id="businessMessage" class="message" role="status"></p>
+      </section>
+
+      <section id="dashboardView" class="content-view hidden">
+        <div class="dashboard-heading">
+          <div>
+            <span class="eyebrow">BUSINESS WORKSPACE</span>
+            <h1 id="businessTitle">Your business</h1>
+            <p id="welcomeText">Welcome back.</p>
+          </div>
+          <button id="switchBusinessBtn" class="button button-secondary" type="button">Switch business</button>
+        </div>
+        <div class="summary-strip">
+          <div><span>ACCOUNT ROLE</span><strong id="roleValue">—</strong></div>
+          <div><span>SUBSCRIPTION</span><strong id="subscriptionValue">—</strong></div>
+          <div><span>ACCESS</span><strong class="status-live">Authorized</strong></div>
+        </div>
+        <div class="section-heading"><div><h2>Business management</h2><p>Your workspace modules will appear here.</p></div></div>
+        <div class="module-grid">
+          <article class="module-card"><div class="module-icon blue">▦</div><h3>Dashboard</h3><p>Business overview and performance.</p><span class="module-status">Workspace foundation</span></article>
+          <article class="module-card"><div class="module-icon cyan">▤</div><h3>Products & Stock</h3><p>Products, inventory and stock movements.</p><span class="module-status">Module setup next</span></article>
+          <article class="module-card"><div class="module-icon purple">↗</div><h3>Sales</h3><p>Sales records, payments and customers.</p><span class="module-status">Module setup next</span></article>
+          <article class="module-card"><div class="module-icon orange">▧</div><h3>Purchases</h3><p>Purchases, suppliers and supplier payments.</p><span class="module-status">Module setup next</span></article>
+          <article class="module-card"><div class="module-icon green">◎</div><h3>People & Payroll</h3><p>Employees, roles and payroll.</p><span class="module-status">Module setup next</span></article>
+          <article class="module-card"><div class="module-icon pink">▥</div><h3>Expenses & Reports</h3><p>Business expenses and reporting.</p><span class="module-status">Module setup next</span></article>
+        </div>
+        <div id="dashboardMessage" class="message" role="status"></div>
+      </section>
+    </main>
+    <footer><span>© <span id="year"></span> YEFSATECH</span><span>Business Management by Yefsa</span></footer>
+  </div>
+  <script src="app.js"></script>
 </body>
 </html>
