@@ -1,11 +1,12 @@
 
-
 import os
 
 from flask import Flask, jsonify
 from flask_cors import CORS
 
 from database import get_db_connection
+from auth import auth
+
 
 app = Flask(__name__)
 
@@ -17,8 +18,15 @@ origins = [
 
 CORS(
     app,
-    resources={r"/api/*": {"origins": origins}}
+    resources={
+        r"/api/*": {
+            "origins": origins
+        }
+    }
 )
+
+# Register authentication routes
+app.register_blueprint(auth)
 
 
 @app.route("/", methods=["GET"])
