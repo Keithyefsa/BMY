@@ -6,6 +6,7 @@ from flask_cors import CORS
 
 from database import get_db_connection
 from auth import auth
+from extensions import limiter
 
 
 app = Flask(__name__)
@@ -18,12 +19,11 @@ origins = [
 
 CORS(
     app,
-    resources={
-        r"/api/*": {
-            "origins": origins
-        }
-    }
+    resources={r"/api/*": {"origins": origins}}
 )
+
+# Initialise login rate limiting
+limiter.init_app(app)
 
 # Register authentication routes
 app.register_blueprint(auth)
