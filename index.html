@@ -74,16 +74,22 @@
           <div><span>SUBSCRIPTION</span><strong id="subscriptionValue">—</strong></div>
           <div><span>ACCESS</span><strong class="status-live">Authorized</strong></div>
         </div>
-        <div class="section-heading"><div><h2>Business management</h2><p>Your workspace modules will appear here.</p></div></div>
-        <div class="module-grid">
-          <article class="module-card"><div class="module-icon blue">▦</div><h3>Dashboard</h3><p>Business overview and performance.</p><span class="module-status">Workspace foundation</span></article>
-          <article class="module-card"><div class="module-icon cyan">▤</div><h3>Products & Stock</h3><p>Products, inventory and stock movements.</p><span class="module-status">Module setup next</span></article>
-          <article class="module-card"><div class="module-icon purple">↗</div><h3>Sales</h3><p>Sales records, payments and customers.</p><span class="module-status">Module setup next</span></article>
-          <article class="module-card"><div class="module-icon orange">▧</div><h3>Purchases</h3><p>Purchases, suppliers and supplier payments.</p><span class="module-status">Module setup next</span></article>
-          <article class="module-card"><div class="module-icon green">◎</div><h3>People & Payroll</h3><p>Employees, roles and payroll.</p><span class="module-status">Module setup next</span></article>
-          <article class="module-card"><div class="module-icon pink">▥</div><h3>Expenses & Reports</h3><p>Business expenses and reporting.</p><span class="module-status">Module setup next</span></article>
+        <div class="section-heading dashboard-section-heading">
+          <div><h2>Business overview</h2><p>Live figures from your selected business.</p></div>
+          <button id="refreshDashboardBtn" class="button button-quiet" type="button">Refresh figures ↻</button>
         </div>
-        <div id="dashboardMessage" class="message" role="status"></div>
+        <div id="dashboardCurrency" class="stats-grid" data-currency="UGX">
+          <article class="stat-card"><span>SALES VALUE</span><strong id="salesTotal">—</strong><small id="salesCount">Loading sales…</small></article>
+          <article class="stat-card"><span>PRODUCTS</span><strong id="productCount">—</strong><small id="lowStockCount">Loading stock…</small></article>
+          <article class="stat-card"><span>PURCHASE VALUE</span><strong id="purchaseTotal">—</strong><small id="supplierBalance">Loading supplier balance…</small></article>
+          <article class="stat-card"><span>EXPENSES</span><strong id="expenseTotal">—</strong><small id="expenseCount">Loading expenses…</small></article>
+          <article class="stat-card"><span>CUSTOMERS</span><strong id="customerCount">—</strong><small>Registered customers</small></article>
+        </div>
+        <div class="activity-panel">
+          <div class="section-heading"><div><h2>Recent activity</h2><p>Your latest sales, purchases and expenses.</p></div></div>
+          <div id="recentActivity" class="activity-list"><p class="empty-activity">Loading recent activity…</p></div>
+        </div>
+        <div id="dashboardMessage" class="message" role="status" aria-live="polite"></div>
       </section>
     </main>
     <footer><span>© <span id="year"></span> YEFSATECH</span><span>Business Management by Yefsa</span></footer>
