@@ -2,7 +2,11 @@
 import os
 
 from flask import Blueprint, request, jsonify
-from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
+from itsdangerous import (
+    URLSafeTimedSerializer,
+    BadSignature,
+    SignatureExpired
+)
 from werkzeug.security import check_password_hash
 
 from database import get_db_connection
@@ -20,7 +24,10 @@ def get_serializer():
     if not secret:
         raise RuntimeError("BMY_SECRET_KEY is not configured.")
 
-    return URLSafeTimedSerializer(secret, salt="bmy-auth-v1")
+    return URLSafeTimedSerializer(
+        secret,
+        salt="bmy-auth-v1"
+    )
 
 
 @auth.route("/login", methods=["POST"])
@@ -32,11 +39,14 @@ def login():
     password = data.get("password", "")
 
     if not email or not isinstance(password, str) or not password:
-        return jsonify({"error": "Email and password are required."}), 400
+        return jsonify({
+            "error": "Email and password are required."
+        }), 400
 
     try:
         with get_db_connection() as connection:
             with connection.cursor() as cursor:
+
                 cursor.execute("""
                     SELECT user_id, full_name, email,
                            password_hash, account_status,
@@ -54,8 +64,11 @@ def login():
                     }), 401
 
                 (
-                    user_id, full_name, user_email,
-                    password_hash, account_status,
+                    user_id,
+                    full_name,
+                    user_email,
+                    password_hash,
+                    account_status,
                     must_change_password
                 ) = user
 
@@ -105,7 +118,9 @@ def login():
             if row[3] == "active"
         ]
 
-        token = get_serializer().dumps({"user_id": user_id})
+        token = get_serializer().dumps({
+            "user_id": user_id
+        })
 
         return jsonify({
             "status": "success",
@@ -124,12 +139,12 @@ def login():
 
     except Exception:
         auth.logger.exception("Login failed")
-        return jsonify({"error": "Unable to complete login."}), 500
+
+        return jsonify({
+            "error": "Unable to complete login."
+        }), 500
 
 
-@auth.route("/verify", methods=["GET"])
-def verify_token():
-    
 @auth.route("/verify", methods=["GET"])
 def verify_token():
     header = request.headers.get("Authorization", "")
@@ -148,6 +163,9 @@ def verify_token():
         )
 
         user_id = payload.get("user_id")
+
+        if not user_id:
+            raise BadSignature("Missing user ID")
 
         with get_db_connection() as connection:
             with connection.cursor() as cursor:
@@ -193,6 +211,7 @@ def verify_token():
 
     except Exception:
         auth.logger.exception("Token verification failed")
+
         return jsonify({
             "error": "Unable to verify session."
         }), 500
