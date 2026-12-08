@@ -1,12 +1,19 @@
 
+
 import os
+
 from flask import Flask, jsonify
 from flask_cors import CORS
 
+from database import get_db_connection
+
 app = Flask(__name__)
 
-# Frontend addresses will be configured through Render.
-origins = os.getenv("FRONTEND_ORIGINS", "*").split(",")
+origins = [
+    origin.strip()
+    for origin in os.getenv("FRONTEND_ORIGINS", "*").split(",")
+    if origin.strip()
+]
 
 CORS(
     app,
@@ -29,6 +36,28 @@ def health():
         "status": "healthy",
         "service": "BMY Backend"
     })
+
+
+@app.route("/api/health/database", methods=["GET"])
+def database_health():
+    try:
+        with get_db_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1")
+                cursor.fetchone()
+
+        return jsonify({
+            "status": "connected",
+            "database": "online"
+        }), 200
+
+    except Exception:
+        app.logger.exception("Database health check failed")
+
+        return jsonify({
+            "status": "unavailable",
+            "message": "Database connection failed."
+        }), 503
 
 
 if __name__ == "__main__":
