@@ -24,7 +24,7 @@ def get_serializer():
 
 
 @auth.route("/login", methods=["POST"])
-@limiter.limit("5 per minute")
+@limiter.limit("5 per minute", key_func=login_rate_limit_key)
 def login():
     data = request.get_json(silent=True) or {}
 
