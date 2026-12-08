@@ -5,7 +5,6 @@
   const TOKEN_KEY = "bmy_session_token";
   const USER_KEY = "bmy_session_user";
   const BUSINESSES_KEY = "bmy_session_businesses";
-
   const $ = (id) => document.getElementById(id);
   const views = ["loginView", "businessView", "dashboardView"];
   let sessionToken = sessionStorage.getItem(TOKEN_KEY) || "";
@@ -30,7 +29,6 @@
     const headers = { ...(options.headers || {}) };
     if (options.body) headers["Content-Type"] = "application/json";
     if (sessionToken) headers.Authorization = `Bearer ${sessionToken}`;
-
     const response = await fetch(`${API_BASE}${path}`, { ...options, headers });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
@@ -85,6 +83,61 @@
     });
   }
 
+  function formatMoney(value) {
+    const currency = $("dashboardCurrency").dataset.currency || "UGX";
+    return `${currency} ${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+  }
+
+  function renderActivity(items) {
+    const list = $("recentActivity");
+    list.replaceChildren();
+    if (!items || !items.length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-activity";
+      empty.textContent = "No business activity recorded yet.";
+      list.append(empty);
+      return;
+    }
+    items.forEach((item) => {
+      const row = document.createElement("div");
+      row.className = "activity-row";
+      const details = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = item.description || item.type;
+      const meta = document.createElement("span");
+      const date = item.date ? new Date(item.date).toLocaleString() : "Date unavailable";
+      meta.textContent = `${item.type} · ${date}`;
+      details.append(title, meta);
+      const amount = document.createElement("strong");
+      amount.className = "activity-amount";
+      amount.textContent = formatMoney(item.amount);
+      row.append(details, amount);
+      list.append(row);
+    });
+  }
+
+  async function loadDashboard(businessId) {
+    setMessage("dashboardMessage", "Loading your business figures…", true);
+    try {
+      const data = await api(`/api/business/${encodeURIComponent(businessId)}/dashboard`);
+      $("dashboardCurrency").dataset.currency = data.currency || "UGX";
+      $("salesTotal").textContent = formatMoney(data.sales?.total);
+      $("salesCount").textContent = `${Number(data.sales?.count || 0).toLocaleString()} sales recorded`;
+      $("productCount").textContent = Number(data.inventory?.product_count || 0).toLocaleString();
+      $("lowStockCount").textContent = `${Number(data.inventory?.low_stock_count || 0).toLocaleString()} low-stock items`;
+      $("purchaseTotal").textContent = formatMoney(data.purchases?.total);
+      $("supplierBalance").textContent = `${formatMoney(data.purchases?.supplier_balance)} outstanding`;
+      $("expenseTotal").textContent = formatMoney(data.expenses?.total);
+      $("expenseCount").textContent = `${Number(data.expenses?.count || 0).toLocaleString()} expenses recorded`;
+      $("customerCount").textContent = Number(data.customer_count || 0).toLocaleString();
+      renderActivity(data.recent_activity);
+      setMessage("dashboardMessage", "Dashboard updated from your business records.", true);
+    } catch (error) {
+      setMessage("dashboardMessage", error.message || "Unable to load dashboard data.");
+      if (error.status === 401) await signOut(false);
+    }
+  }
+
   async function openBusiness(business) {
     setMessage("businessMessage", "Checking your access…", true);
     try {
@@ -94,8 +147,8 @@
       $("welcomeText").textContent = `Welcome, ${currentUser?.full_name || "there"}. Your workspace is ready.`;
       $("roleValue").textContent = access.role || business.role || "Member";
       $("subscriptionValue").textContent = access.subscription_status || business.subscription_status || "—";
-      setMessage("dashboardMessage", "");
       showView("dashboardView");
+      await loadDashboard(business.business_id);
     } catch (error) {
       setMessage("businessMessage", error.message || "Unable to verify business access.");
       if (error.status === 401) await signOut(false);
@@ -129,9 +182,8 @@
       if (!result.token || !result.user) throw new Error("The server returned an incomplete login response.");
       saveSession(result);
       $("password").value = "";
-      if (businesses.length === 1) {
-        await openBusiness(businesses[0]);
-      } else {
+      if (businesses.length === 1) await openBusiness(businesses[0]);
+      else {
         renderBusinesses();
         showView("businessView");
       }
@@ -154,6 +206,9 @@
   $("switchBusinessBtn").addEventListener("click", () => {
     renderBusinesses();
     showView("businessView");
+  });
+  $("refreshDashboardBtn").addEventListener("click", () => {
+    if (currentBusiness) loadDashboard(currentBusiness.business_id);
   });
 
   async function restoreSession() {
