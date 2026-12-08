@@ -6,7 +6,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from werkzeug.security import check_password_hash
 
 from database import get_db_connection
-from extensions import limiter
+from extensions import limiter, login_rate_limit_key
 
 
 auth = Blueprint("auth", __name__, url_prefix="/api/auth")
