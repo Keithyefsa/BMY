@@ -1,12 +1,13 @@
 
 import os
 
-from flask import Flask, jsonify
+from flask import Flask, jsonify, g
 from flask_cors import CORS
 
 from database import get_db_connection
 from auth import auth
 from extensions import limiter
+from permissions import require_business_access
 
 
 app = Flask(__name__)
@@ -22,10 +23,7 @@ CORS(
     resources={r"/api/*": {"origins": origins}}
 )
 
-# Initialise login rate limiting
 limiter.init_app(app)
-
-# Register authentication routes
 app.register_blueprint(auth)
 
 
@@ -66,6 +64,22 @@ def database_health():
             "status": "unavailable",
             "message": "Database connection failed."
         }), 503
+
+
+@app.route(
+    "/api/business/<int:business_id>/access-check",
+    methods=["GET"]
+)
+@require_business_access()
+def business_access_check(business_id):
+    return jsonify({
+        "status": "authorized",
+        "business_id": g.current_business_id,
+        "business_name": g.business_name,
+        "role": g.current_role,
+        "is_super_admin": g.is_super_admin,
+        "subscription_status": g.subscription_status
+    })
 
 
 if __name__ == "__main__":
