@@ -88,6 +88,66 @@
     return `${currency} ${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
   }
 
+  function renderSalesTrend(items) {
+    const chart = $("salesTrend");
+    chart.replaceChildren();
+
+    if (!Array.isArray(items) || items.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "empty-activity";
+      empty.textContent = "No sales trend data is available yet.";
+      chart.append(empty);
+      return;
+    }
+
+    const values = items.map((item) => Math.max(0, Number(item.total || 0)));
+    const maximum = Math.max(...values, 0);
+    const hasSales = maximum > 0;
+
+    items.forEach((item, index) => {
+      const value = values[index];
+      const column = document.createElement("div");
+      column.className = "sales-chart-column";
+
+      const amount = document.createElement("span");
+      amount.className = "sales-chart-amount";
+      amount.textContent = hasSales ? compactMoney(value) : "0";
+
+      const track = document.createElement("div");
+      track.className = "sales-chart-track";
+      track.setAttribute("role", "img");
+      track.setAttribute("aria-label", `${item.month || "Month"}: ${formatMoney(value)}`);
+
+      const bar = document.createElement("div");
+      bar.className = "sales-chart-bar";
+      bar.style.height = hasSales ? `${Math.max(3, (value / maximum) * 100)}%` : "3px";
+      bar.title = `${item.month || "Month"}: ${formatMoney(value)}`;
+      track.append(bar);
+
+      const label = document.createElement("span");
+      label.className = "sales-chart-label";
+      label.textContent = item.month || "—";
+
+      column.append(amount, track, label);
+      chart.append(column);
+    });
+
+    if (!hasSales) {
+      const note = document.createElement("p");
+      note.className = "sales-chart-note";
+      note.textContent = "No sales recorded in the last six months.";
+      chart.append(note);
+    }
+  }
+
+  function compactMoney(value) {
+    const currency = $("dashboardCurrency").dataset.currency || "UGX";
+    return `${currency} ${Number(value || 0).toLocaleString(undefined, {
+      notation: "compact",
+      maximumFractionDigits: 1
+    })}`;
+  }
+
   function renderActivity(items) {
     const list = $("recentActivity");
     list.replaceChildren();
@@ -130,11 +190,12 @@
       $("expenseTotal").textContent = formatMoney(data.expenses?.total);
       $("expenseCount").textContent = `${Number(data.expenses?.count || 0).toLocaleString()} expenses recorded`;
       $("customerCount").textContent = Number(data.customer_count || 0).toLocaleString();
+      renderSalesTrend(data.sales_trend);
       renderActivity(data.recent_activity);
       setMessage("dashboardMessage", "Dashboard updated from your business records.", true);
     } catch (error) {
       setMessage("dashboardMessage", error.message || "Unable to load dashboard data.");
-      if (error.status === 401) await signOut(false);
+      if (error.status === 401) await signOut(true);
     }
   }
 
@@ -151,7 +212,7 @@
       await loadDashboard(business.business_id);
     } catch (error) {
       setMessage("businessMessage", error.message || "Unable to verify business access.");
-      if (error.status === 401) await signOut(false);
+      if (error.status === 401) await signOut(true);
     }
   }
 
