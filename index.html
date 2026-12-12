@@ -1,136 +1,161 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0b1220">
-  <title>BMY | Business Management by Yefsa</title>
-  <link rel="stylesheet" href="style.css">
-</head>
-<body>
-  <div class="app-shell">
-    <header class="topbar">
-      <a class="brand" href="#" aria-label="BMY home">
-        <span class="brand-mark">B</span>
-        <span>BMY<small>BUSINESS MANAGEMENT</small></span>
-      </a>
-      <div class="topbar-right">
-        <span class="connection"><i></i> API connected</span>
-        <button id="logoutBtn" class="button button-quiet hidden" type="button">Sign out</button>
-      </div>
-    </header>
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>BMY · Business Management by Yefsa</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Sora:wght@600;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}:root{color-scheme:dark;--night:#050A1A;--navy:#0A1634;--panel:#0D1A3A;--p2:#132349;--line:rgba(130,170,255,.16);--ls:rgba(130,170,255,.3);--blue:#1F6BFF;--cyan:#2CC8F5;--red:#D8262C;--ink:#F3F6FF;--mu:#9AA9C7;--ok:#27c281;--warn:#f5a524}
+html,body{margin:0;height:100%;background:var(--night);color:var(--ink);font:14px/1.5 Inter,system-ui,sans-serif}
+body{padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);display:flex}
+h1,h2,h3,.brand b{font-family:Sora,system-ui,sans-serif;margin:0}
+aside{width:260px;background:var(--navy);border-right:1px solid var(--line);display:flex;flex-direction:column;overflow:auto;flex:none;scrollbar-width:thin;scrollbar-color:#24448A transparent;z-index:20}
+.brand{display:flex;gap:10px;align-items:center;padding:18px 16px}.brand i{width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,var(--blue),var(--cyan));display:grid;place-items:center;font:700 16px Sora}.brand b{font-size:17px}.brand small{display:block;color:var(--mu);font-size:11px}
+.grp{padding:6px 10px}.gt{width:100%;background:none;border:0;color:var(--mu);font:600 11px Inter;letter-spacing:.08em;text-transform:uppercase;text-align:left;padding:8px 8px;cursor:pointer;display:flex;justify-content:space-between}
+.nav{display:block;width:100%;text-align:left;background:none;border:1px solid transparent;color:var(--ink);padding:8px 12px;border-radius:10px;cursor:pointer;font:inherit;margin:1px 0}
+.nav:hover{background:rgba(130,170,255,.12)}.nav.on{background:var(--p2);border-color:var(--ls)}
+main{flex:1;min-width:0;overflow:auto;padding:22px}
+.top{display:flex;align-items:center;gap:12px;margin-bottom:18px;flex-wrap:wrap}.top h1{font-size:22px;flex:1}
+#mb{display:none}
+.btn{background:var(--blue);color:#fff;border:0;border-radius:10px;padding:8px 14px;cursor:pointer;font:600 13px Inter}.btn.g{background:var(--p2);border:1px solid var(--line)}.btn.s{padding:4px 9px;font-size:12px}.btn.r{background:var(--red)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:18px}
+.card,.box{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}.card small{color:var(--mu)}.card b{display:block;font:700 20px Sora;margin-top:4px}
+.box{margin-bottom:16px;overflow:auto}.box h3{font-size:15px;margin-bottom:10px}
+table{width:100%;border-collapse:collapse;min-width:520px}th{color:var(--mu);font-weight:500;text-align:left;font-size:12px}th,td{padding:9px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+.tag{padding:2px 9px;border-radius:99px;font-size:11px;background:var(--p2);border:1px solid var(--line)}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:#ff6b70}
+.bars{display:flex;gap:10px;align-items:flex-end;height:130px}.bars div{flex:1;text-align:center;font-size:11px;color:var(--mu)}.bars span{display:block;background:linear-gradient(var(--cyan),var(--blue));border-radius:6px 6px 0 0;margin-bottom:4px}
+.m{position:fixed;inset:0;background:rgba(5,10,26,.8);display:grid;place-items:center;z-index:50;padding:16px}.m form{background:var(--panel);border:1px solid var(--ls);border-radius:16px;padding:20px;width:min(420px,100%);max-height:90vh;overflow:auto}
+label{display:block;color:var(--mu);font-size:12px;margin:10px 0 3px}input,select,textarea{width:100%;background:var(--night);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:9px;font:inherit}
+.row{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+@media(max-width:800px){aside{position:fixed;inset:0 auto 0 0;transform:translateX(-100%);transition:.2s;padding-top:env(safe-area-inset-top,0)}aside.o{transform:none}#mb{display:block}main{padding:16px}}
+</style></head><body>
+<aside id="sb"></aside>
+<main><div class="top"><button class="btn g" id="mb" onclick="sb.classList.toggle('o')">☰</button><h1 id="ttl"></h1><span id="act"></span></div><div id="pg"></div></main>
+<script>
+const $=s=>document.querySelector(s),U=n=>(S.biz.currency||'UGX')+' '+Math.round(+n||0).toLocaleString(),D=d=>(d||'').slice(0,10),today=()=>new Date().toISOString().slice(0,10);
+let nid=100;const id=()=>++nid;
+const S={biz:{name:'',currency:'UGX',tax:0},prod:[],sup:[],cus:[],emp:[],sales:[],pur:[],spay:[],exp:[],adj:[],att:[],leave:[],pay:[],ppay:[],users:[],quo:[],perm:{}};
+const MODS=['Inventory','Purchases','Sales','Finance','HR & Payroll','Reports','Settings'],ROLES=['owner','admin','hr','manager','staff'];
+ROLES.forEach(r=>S.perm[r]=Object.fromEntries(MODS.map(m=>[m,r=='owner'||r=='admin'||(r=='manager'&&m!='Settings')||(r=='hr'&&m=='HR & Payroll')||(r=='staff'&&['Inventory','Sales'].includes(m))])));
+let ROLE='',USER=null,BIZS=[],BIZ=+sessionStorage.getItem('bmy_biz')||0,TOK=sessionStorage.getItem('bmy_session_token')||'';
+const P=i=>S.prod.find(p=>p.id==i)||{name:'?'},tot=a=>a.reduce((s,i)=>s+i.q*(i.price||i.cost),0),sTot=s=>tot(s.items),pTot=s=>tot(s.items);
+const live=()=>S.sales.filter(s=>!s.void);
+const net=e=>e.salary;
+// ---------- UI helpers ----------
+function tbl(h,rows){return `<table><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')||`<tr><td colspan=${h.length} style="color:var(--mu)">No records yet</td></tr>`}</table>`}
+const box=(t,b)=>`<div class="box"><h3>${t}</h3>${b}</div>`,cards=a=>`<div class="cards">${a.map(([l,v])=>`<div class="card"><small>${l}</small><b>${v}</b></div>`).join('')}</div>`;
+const tag=(t,c='')=>`<span class="tag ${c}">${t}</span>`,btn=(t,f,c='')=>`<button class="btn s ${c}" onclick="${f}">${t}</button>`;
+function form(title,fields,save){const m=document.createElement('div');m.className='m';m.innerHTML=`<form><h3>${title}</h3>${fields.map(f=>`<label>${f.l}</label>${f.o?`<select name="${f.k}">${f.o.map(o=>Array.isArray(o)?`<option value="${o[0]}">${o[1]}</option>`:`<option>${o}</option>`).join('')}</select>`:`<input name="${f.k}" type="${f.t||'text'}" value="${f.v??''}" ${f.t=='number'?'min="0" step="any"':''}>`}`).join('')}<div class="row"><button type="button" class="btn g" id="x">Cancel</button><button class="btn">Save</button></div></form>`;
+document.body.append(m);m.querySelector('#x').onclick=()=>m.remove();m.querySelector('form').onsubmit=async e=>{e.preventDefault();const v=Object.fromEntries(new FormData(e.target)),sub=e.target.querySelector('.btn:not(.g)');sub.disabled=true;const r=await save(v);sub.disabled=false;if(r){alert(r);return}m.remove();await refresh()}}
+const F=(k,l,t,v)=>({k,l,t,v}),O=(k,l,o)=>({k,l,o});
+const csv=(n,h,rows)=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([[h,...rows].map(r=>r.map(c=>`"${String(c).replace(/<[^>]+>/g,'')}"`).join(',')).join('\n')],{type:'text/csv'}));a.download=n+'.csv';a.click()};
+// ---------- API layer ----------
+const API='https://bmy-api.yefsatech.online';
+async function call(path,method='GET',body){const h={};if(body)h['Content-Type']='application/json';if(TOK)h.Authorization='Bearer '+TOK;
+let r;try{r=await fetch(API+path,{method,headers:h,body:body?JSON.stringify(body):undefined})}catch(e){throw new Error('Cannot reach the server. Check your connection.')}
+const j=await r.json().catch(()=>({}));if(r.status==401&&TOK&&!path.includes('/login')){logout();throw new Error(j.error||'Session expired.')}
+if(!r.ok)throw new Error(j.error||j.message||'Request failed ('+r.status+')');return j}
+const api=(p,m,b)=>call('/api/business/'+BIZ+p,m,b);
+const A=(p,m,b)=>api(p,m,b).then(()=>0,e=>e.message);
+async function load(){const d=await api('/data');ROLE=d.role;Object.assign(S,d)}
+async function refresh(){try{await load()}catch(e){alert(e.message)}go(cur)}
+async function act(p){try{await p}catch(e){alert(e.message)}await refresh()}
+async function save(name,data){const dl=await window.claude?.use?.('downloads');if(dl){try{await dl.save({filename:name,data})}catch(e){}return}const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data]));a.download=name;a.click()}
+// ---------- actions ----------
+const LN=(n,c)=>Array.from({length:n},(_,i)=>[O('p'+i,'Item '+(i+1),(i?[['','— none —']]:[]).concat(S.prod.map(p=>[p.id,`${p.name} (${p.qty} in stock)`]))),F('q'+i,'Qty','number',i?'':1)].concat(c?[F('c'+i,'Unit cost (blank = last cost)','number','')]:[])).flat();
+const rd=(v,n=3)=>Array.from({length:n},(_,i)=>v['p'+i]&&+v['q'+i]>0?{p:+v['p'+i],q:+v['q'+i],c:+v['c'+i]||0}:null).filter(Boolean);
+const CUS=()=>O('c','Customer',S.cus.map(c=>[c.id,c.name]));
 
-    <main>
-      <section id="loginView" class="auth-layout">
-        <div class="intro">
-          <span class="eyebrow">BUSINESS MANAGEMENT BY YEFSA</span>
-          <h1>Run your business.<br><span>Know your numbers.</span></h1>
-          <p>One workspace for the people, products and daily operations that keep your business moving.</p>
-          <div class="intro-points">
-            <div><span class="point-icon">✓</span> Your business data in one place</div>
-            <div><span class="point-icon">✓</span> Role-aware account access</div>
-            <div><span class="point-icon">✓</span> Built for everyday business operations</div>
-          </div>
-        </div>
-
-        <form id="loginForm" class="panel login-panel">
-          <div class="panel-heading">
-            <span class="eyebrow">WELCOME BACK</span>
-            <h2>Sign in to BMY</h2>
-            <p>Enter your account details to continue.</p>
-          </div>
-          <label for="email">Email address</label>
-          <input id="email" name="email" type="email" autocomplete="username" placeholder="you@example.com" required>
-          <label for="password">Password</label>
-          <div class="password-wrap">
-            <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Enter your password" required>
-            <button id="togglePassword" class="show-password" type="button" aria-label="Show password">Show</button>
-          </div>
-          <button id="loginBtn" class="button button-primary button-full" type="submit">Sign in <span>→</span></button>
-          <p id="loginMessage" class="message" role="status" aria-live="polite"></p>
-          <div class="secure-note"><span>▣</span> Secure sign-in · Sessions expire after 12 hours</div>
-        </form>
-      </section>
-
-      <section id="businessView" class="content-view hidden">
-        <div class="page-heading">
-          <div><span class="eyebrow">YOUR WORKSPACE</span><h1>Select a business</h1><p>Choose the business you want to manage.</p></div>
-        </div>
-        <div id="businessList" class="business-grid"></div>
-        <p id="businessMessage" class="message" role="status"></p>
-      </section>
-
-      <section id="dashboardView" class="content-view hidden">
-        <div class="dashboard-heading">
-          <div>
-            <span class="eyebrow">BUSINESS WORKSPACE</span>
-            <h1 id="businessTitle">Your business</h1>
-            <p id="welcomeText">Welcome back.</p>
-          </div>
-          <button id="switchBusinessBtn" class="button button-secondary" type="button">Switch business</button>
-        </div>
-        <div class="summary-strip">
-          <div><span>ACCOUNT ROLE</span><strong id="roleValue">—</strong></div>
-          <div><span>SUBSCRIPTION</span><strong id="subscriptionValue">—</strong></div>
-          <div><span>ACCESS</span><strong class="status-live">Authorized</strong></div>
-        </div>
-        <div class="section-heading dashboard-section-heading">
-          <div><h2>Business overview</h2><p>Live figures from your selected business.</p></div>
-          <button id="refreshDashboardBtn" class="button button-quiet" type="button">Refresh figures ↻</button>
-        </div>
-        <div id="dashboardCurrency" class="stats-grid" data-currency="UGX">
-          <article class="stat-card"><span>SALES VALUE</span><strong id="salesTotal">—</strong><small id="salesCount">Loading sales…</small></article>
-          <article class="stat-card"><span>PRODUCTS</span><strong id="productCount">—</strong><small id="lowStockCount">Loading stock…</small></article>
-          <article class="stat-card"><span>PURCHASE VALUE</span><strong id="purchaseTotal">—</strong><small id="supplierBalance">Loading supplier balance…</small></article>
-          <article class="stat-card"><span>EXPENSES</span><strong id="expenseTotal">—</strong><small id="expenseCount">Loading expenses…</small></article>
-          <article class="stat-card"><span>CUSTOMERS</span><strong id="customerCount">—</strong><small>Registered customers</small></article>
-        </div>
-        <div class="chart-panel">
-  <div class="section-heading">
-    <div>
-      <h2>Sales performance</h2>
-      <p>Your sales trend over the last six months.</p>
-    </div>
-  </div>
-  <div id="salesTrend" class="sales-chart">
-    <p class="empty-activity">Loading sales trend…</p>
-  </div>
-</div>
-        <div class="activity-panel">
-          <div class="section-heading"><div><h2>Recent activity</h2><p>Your latest sales, purchases and expenses.</p></div></div>
-          <div id="recentActivity" class="activity-list"><p class="empty-activity">Loading recent activity…</p></div>
-        </div>
-        <div id="dashboardMessage" class="message" role="status" aria-live="polite"></div>
-
-        <section class="stock-panel">
-          <div class="section-heading stock-heading">
-            <div><h2>Stock management</h2><p>View quantities and record stock received or issued.</p></div>
-            <button id="refreshStockBtn" class="button button-quiet" type="button">Refresh stock ↻</button>
-          </div>
-          <form id="stockMovementForm" class="stock-form">
-            <div class="stock-form-title"><strong>Record a stock movement</strong><span>Every movement is saved in the stock history.</span></div>
-            <label for="stockProduct">Product</label>
-            <select id="stockProduct" required><option value="">Loading products…</option></select>
-            <div class="stock-form-grid">
-              <div><label for="stockMovementType">Movement</label><select id="stockMovementType" required><option value="increase">Stock received (+)</option><option value="decrease">Stock issued (-)</option></select></div>
-              <div><label for="stockQuantity">Quantity</label><input id="stockQuantity" type="number" min="1" step="1" required placeholder="e.g. 10"></div>
-            </div>
-            <label for="stockReason">Reason</label>
-            <input id="stockReason" type="text" maxlength="250" required placeholder="e.g. New delivery, damaged goods, internal use">
-            <label for="stockNotes">Additional notes (optional)</label>
-            <textarea id="stockNotes" rows="2" maxlength="1000" placeholder="Reference or other details"></textarea>
-            <button id="saveStockMovementBtn" class="button button-primary" type="submit">Save stock movement</button>
-            <p id="stockMessage" class="message" role="status" aria-live="polite"></p>
-          </form>
-          <div class="section-heading stock-subheading"><div><h3>Current stock</h3><p>Quantities update immediately after a movement is saved.</p></div></div>
-          <div class="table-wrap"><table class="data-table"><thead><tr><th>Product</th><th>SKU</th><th>In stock</th><th>Reorder at</th><th>Status</th></tr></thead><tbody id="stockProducts"><tr><td colspan="5">Loading stock…</td></tr></tbody></table></div>
-          <div class="section-heading stock-subheading"><div><h3>Stock movement history</h3><p>Latest 100 movements for this business.</p></div></div>
-          <div class="table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>Product</th><th>Movement</th><th>Change</th><th>Balance</th><th>Reason / recorded by</th></tr></thead><tbody id="stockHistory"><tr><td colspan="6">Loading history…</td></tr></tbody></table></div>
-        </section>
-      </section>
-    </main>
-    <footer><span>© <span id="year"></span> YEFSATECH</span><span>Business Management by Yefsa</span></footer>
-  </div>
-  <script src="app.js"></script>
-</body>
-</html>
+const addP=(e)=>form(e?'Edit product':'New product',[F('name','Name','',e?.name),F('sku','SKU','',e?.sku),F('cost','Purchase price','number',e?.cost),F('price','Selling price','number',e?.price),...(e?[]:[F('qty','Opening stock','number',0)]),F('re','Reorder level','number',e?.re??5)],v=>{if(!v.name||!+v.price)return'Name and selling price are required';return A(e?'/products/'+e.id:'/products',e?'PUT':'POST',v)});
+const editP=i=>addP(P(i));
+const adjust=()=>form('Stock adjustment',[O('p','Product',S.prod.map(p=>[p.id,p.name])),O('t','Type',['increase','decrease']),F('q','Quantity','number',1),F('r','Reason','','Stock count correction')],v=>{if(+v.q<=0)return'Quantity must be greater than 0';if(!v.r)return'Reason is required';return A('/adjustments','POST',v)});
+const addSup=()=>form('New supplier',[F('name','Supplier name'),F('contact','Contact person'),F('phone','Phone')],v=>{if(!v.name)return'Name required';return A('/suppliers','POST',v)});
+const addCus=()=>form('New customer',[F('name','Full name'),F('phone','Phone')],v=>{if(!v.name)return'Name required';return A('/customers','POST',v)});
+const newPur=()=>form('New purchase order',[O('s','Supplier',S.sup.map(s=>[s.id,s.name])),...LN(3,1)],v=>{const it=rd(v);if(!it.length)return'Add at least one item';return A('/purchases','POST',{sup:v.s,items:it.map(l=>({p:l.p,q:l.q,cost:l.c}))})});
+const receive=i=>act(api('/purchases/'+i+'/receive','POST'));
+const cancelPur=i=>{if(confirm('Cancel this purchase order?'))act(api('/purchases/'+i+'/cancel','POST'))};
+const payPur=i=>{const p=S.pur.find(x=>x.id==i),due=pTot(p)-p.paid;form('Pay supplier · balance '+U(due),[F('a','Amount','number',due),O('m','Method',['cash','bank','mobile money'])],v=>{if(+v.a<=0||+v.a>due)return'Amount must be between 1 and '+due;return A('/purchases/'+i+'/pay','POST',{amt:v.a,method:v.m})})};
+const newSale=()=>form('New sale',[CUS(),...LN(3),O('m','Payment',['cash','mobile money','card','credit'])],v=>{const it=rd(v);if(!it.length)return'Add at least one item';return A('/sales','POST',{cus:v.c,items:it,method:v.m})});
+const rcvPay=i=>{const s=S.sales.find(x=>x.id==i),due=sTot(s)-s.paid;form('Receive payment · balance '+U(due),[F('a','Amount','number',due),O('m','Method',['cash','mobile money','bank','card'])],v=>{if(+v.a<=0||+v.a>due)return'Amount must be between 1 and '+due;return A('/sales/'+i+'/pay','POST',{amt:v.a,method:v.m})})};
+const voidSale=i=>{if(confirm('Void this sale and restore stock?'))act(api('/sales/'+i+'/void','POST',{reason:'Voided from BMY'}))};
+const newQuo=()=>form('New quote',[CUS(),...LN(3),F('d','Valid for (days)','number',14)],v=>{const it=rd(v);if(!it.length)return'Add at least one item';return A('/quotes','POST',{cus:v.c,days:v.d,items:it})});
+const quoSale=i=>act(api('/quotes/'+i+'/convert','POST'));
+const quoX=(i,st)=>act(api('/quotes/'+i+'/status','POST',{status:st}));
+const addExp=()=>form('New expense',[F('title','Title'),O('cat','Category',['Rent','Utilities','Transport','Salaries','Marketing','Other']),F('amt','Amount','number'),O('method','Payment method',['cash','bank','mobile money']),F('date','Date','date',today())],v=>{if(!v.title||+v.amt<=0)return'Title and amount required';return A('/expenses','POST',v)});
+const addEmp=()=>form('New employee',[F('name','Full name'),F('title','Job title'),F('phone','Phone'),F('salary','Monthly salary','number')],v=>{if(!v.name)return'Name required';return A('/employees','POST',v)});
+const mark=(e,st)=>act(api('/attendance','POST',{emp:e,st}));
+const reqLeave=()=>form('Leave request',[O('e','Employee',S.emp.map(e=>[e.id,e.name])),O('t','Type',['Annual','Sick','Maternity/Paternity','Unpaid']),F('f','From','date',today()),F('to','To','date',today())],v=>{if(v.to<v.f)return'End date is before start';return A('/leave','POST',{emp:v.e,type:v.t,from:v.f,to:v.to})});
+const setLeave=(i,st)=>act(api('/leave/'+i+'/status','POST',{status:st}));
+const genPay=()=>act(api('/payroll/generate','POST',{month:today().slice(0,7)}).then(r=>alert(r.generated+' payslip(s) generated for '+today().slice(0,7))));
+const payNet=p=>p.basic+p.allow-p.ded;
+const payEmp=i=>{const p=S.pay.find(x=>x.id==i),due=payNet(p)-p.paid;if(due<=0)return;form('Pay salary · balance '+U(due),[F('a','Amount','number',due),O('m','Method',['bank','cash','mobile money']),F('ref','Reference')],v=>{if(+v.a<=0||+v.a>due)return'Amount must be between 1 and '+due;return A('/payroll/'+i+'/pay','POST',{amt:v.a,method:v.m,ref:v.ref})})};
+const editBiz=()=>form('Business profile',['name','email','phone','address','currency'].map(k=>F(k,k[0].toUpperCase()+k.slice(1),'',S.biz[k])).concat(F('tax','Tax rate %','number',S.biz.tax)),v=>{if(!v.name)return'Business name is required';return A('/settings','PUT',v)});
+const addUser=()=>form('Add user',[F('name','Full name'),F('email','Email','email'),O('role','Role',['admin','hr','manager','staff'])],v=>{if(!v.name||!v.email)return'Name and email required';return api('/users','POST',v).then(r=>{if(r.temporary_password)alert('Temporary password (shown once, share it privately):\n'+r.temporary_password);return 0},e=>e.message)});
+const togU=i=>act(api('/users/'+i+'/toggle','POST'));
+const togP=()=>{};
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad=(p,n)=>p+String(n).padStart(4,'0');
+function mkDoc(kind,no,party,items,o={}){const b=S.biz,t=tot(items),vat=t*b.tax/(100+b.tax),nar=kind=='Receipt',lab=kind=='Purchase Order'?'Supplier':kind=='Payslip'?'Employee':'Customer';
+const rows=items.map(l=>`<tr><td>${esc(l.n||P(l.p).name)}</td><td class="r">${l.q}</td><td class="r">${U(l.price??l.cost)}</td><td class="r">${U(l.q*(l.price??l.cost))}</td></tr>`).join('');
+const html=`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${kind} ${no}</title><style>body{font:14px Arial,sans-serif;color:#111;max-width:${nar?'380px':'780px'};margin:0 auto;padding:28px}h2{margin:0}table{width:100%;border-collapse:collapse;margin:16px 0}th,td{padding:7px 5px;border-bottom:1px solid #ddd;text-align:left}.r{text-align:right}.hd{display:flex;justify-content:space-between;gap:12px;border-bottom:3px solid #1F6BFF;padding-bottom:12px}.k{color:#1F6BFF;font-size:24px;font-weight:700;text-transform:uppercase;text-align:right}.tot{margin-left:auto;width:${nar?'100%':'270px'}}.tot div{display:flex;justify-content:space-between;padding:4px 0}.b{font-weight:700;border-top:2px solid #111}small{color:#555}button{background:#1F6BFF;color:#fff;border:0;padding:10px 20px;border-radius:8px;cursor:pointer;margin-top:18px}@media print{button{display:none}}</style></head><body>
+<div class="hd"><div><h2>${esc(b.name)}</h2><small>${esc(b.address)}<br>${esc(b.phone)} · ${esc(b.email)}</small></div><div class="k">${kind}<br><small style="font-size:13px;color:#111">${no}<br>${o.date||today()}</small></div></div>
+<p><small>${lab}</small><br><b>${esc(party)}</b></p>
+<table><tr><th>Description</th><th class="r">Qty</th><th class="r">Unit price</th><th class="r">Amount</th></tr>${rows}</table>
+<div class="tot"><div class="b"><span>Total</span><span>${U(t)}</span></div>${o.novat?'':`<div><small>Includes VAT (${b.tax}%)</small><small>${U(vat)}</small></div>`}${o.paid!=null?`<div><span>Paid</span><span>${U(o.paid)}</span></div><div><span>Balance due</span><span>${U(t-o.paid)}</span></div>`:''}</div>
+${o.note?`<p><small>${esc(o.note)}</small></p>`:''}${kind=='Quote'?'<p><small>This quote is not an invoice. Prices are tax-inclusive.</small></p>':''}
+<p style="text-align:center;margin-top:30px"><small>${kind=='Payslip'||kind=='Purchase Order'?'':'Thank you for your business.'}</small></p><div style="text-align:center"><button onclick="print()">Print / Save as PDF</button></div></body></html>`;
+save(kind.replace(' ','-')+'-'+no+'.html',html)}
+const docSale=(i,inv)=>{const s=S.sales.find(x=>x.id==i);mkDoc(inv?'Invoice':'Receipt',pad(inv?'INV-':'RCT-',i),cusN(s.cus),s.items,{paid:s.paid,date:s.date,note:inv?'Payment terms: due on receipt.':'Payment: '+s.method})};
+const docQuo=i=>{const q=S.quo.find(x=>x.id==i);mkDoc('Quote',pad('QUO-',i),cusN(q.cus),q.items,{date:q.date,note:'Valid for '+q.days+' days from the issue date.'})};
+const docPO=i=>{const p=S.pur.find(x=>x.id==i);mkDoc('Purchase Order',pad('PO-',i),supN(p.sup),p.items,{date:p.date,novat:1,paid:p.paid})};
+const docPay=i=>{const p=S.pay.find(x=>x.id==i);mkDoc('Payslip',pad('PAY-',i),empN(p.emp),[{n:'Basic salary ('+p.month+')',q:1,price:p.basic},{n:'Allowances',q:1,price:p.allow},{n:'Deductions (PAYE/NSSF)',q:1,price:-p.ded}],{novat:1,paid:p.paid})};
+const backup=()=>save('bmy-backup-'+today()+'.json',JSON.stringify(S,null,1));
+// ---------- derived ----------
+const empN=i=>S.emp.find(e=>e.id==i)?.name||'?',supN=i=>S.sup.find(e=>e.id==i)?.name||'-',cusN=i=>S.cus.find(e=>e.id==i)?.name||'-';
+const rev=()=>live().reduce((s,x)=>s+sTot(x),0),cogs=()=>live().reduce((s,x)=>s+x.items.reduce((a,l)=>a+l.q*l.cost,0),0),exps=()=>S.exp.reduce((s,e)=>s+e.amt,0),sal=()=>S.pay.reduce((s,p)=>s+p.paid,0);
+const moves=()=>[...live().flatMap(s=>s.items.map(l=>[s.date,P(l.p).name,'Sale #'+s.id,0,l.q])),...S.pur.filter(p=>p.status=='received').flatMap(p=>p.items.map(l=>[p.date,P(l.p).name,'Purchase #'+p.id,l.q,0])),...S.adj.map(a=>[a.date,a.pn||P(a.p).name,'Adjustment: '+a.r,a.t=='increase'?a.q:0,a.t=='decrease'?a.q:0])].sort((a,b)=>b[0]<a[0]?-1:1);
+const stat=p=>p.qty<=0?tag('Out of stock','bad'):p.qty<=p.re?tag('Low','warn'):tag('In stock','ok');
+// ---------- pages ----------
+const NAV=[['',[['dash','Dashboard']]],['Inventory',[['prod','Products'],['stock','Stock levels'],['adj','Adjustments'],['mov','Movements']]],['Purchases',[['sup','Suppliers'],['pur','Purchases & receiving'],['spay','Supplier payments']]],['Sales',[['sale','Sales & receipts'],['quo','Quotes'],['inv','Invoices'],['cus','Customers']]],['Finance',[['exp','Expenses'],['inc','Income'],['fin','Financial reports']]],['HR & Payroll',[['emp','Employees'],['att','Attendance'],['lv','Leave'],['pay','Payroll'],['ppay','Salary payments']]],['Reports',[['rep','All reports']]],['Settings',[['biz','Business profile'],['usr','Users'],['rol','Roles & permissions']]]];
+let cur='dash',rt='Sales';
+const PG={
+dash:()=>['Dashboard','',cards([['Revenue',U(rev())],['Expenses + payroll',U(exps()+sal())],['Net profit',U(rev()-cogs()-exps()-sal())],['Stock value (cost)',U(S.prod.reduce((s,p)=>s+p.qty*p.cost,0))],['Low-stock items',S.prod.filter(p=>p.qty<=p.re).length],['Owed to suppliers',U(S.pur.filter(p=>p.status!='cancelled').reduce((s,p)=>s+pTot(p)-p.paid,0))]])+box('Stock by product',`<div class="bars">${S.prod.map(p=>`<div><span style="height:${Math.min(100,p.qty/1.3)}px"></span>${p.qty}<br>${p.name.split(' ')[0]}</div>`).join('')}</div>`)+box('Needs reordering',tbl(['Product','In stock','Reorder at'],S.prod.filter(p=>p.qty<=p.re).map(p=>[p.name,p.qty,p.re])))+box('Recent sales',tbl(['#','Date','Customer','Total'],live().slice(-5).reverse().map(s=>[s.id,s.date,cusN(s.cus),U(sTot(s))])))],
+prod:()=>['Products',btn('+ Product','addP()'),box('Product catalogue',tbl(['Name','SKU','Cost','Price','Margin','Stock',''],S.prod.map(p=>[p.name,p.sku,U(p.cost),U(p.price),Math.round((p.price-p.cost)/p.price*100)+'%',p.qty,btn('Edit','editP('+p.id+')','g')])))],
+stock:()=>['Stock levels','',cards([['Products',S.prod.length],['Units in stock',S.prod.reduce((s,p)=>s+p.qty,0)],['Retail value',U(S.prod.reduce((s,p)=>s+p.qty*p.price,0))]])+box('Levels',tbl(['Product','In stock','Reorder level','Status'],S.prod.map(p=>[p.name,p.qty,p.re,stat(p)])))],
+adj:()=>['Stock adjustments',btn('+ Adjustment','adjust()'),box('Adjustment log',tbl(['Date','Product','Type','Qty','Before → After','Reason','By'],S.adj.slice().reverse().map(a=>[a.date,a.pn||P(a.p).name,a.t,a.q,a.prev+' → '+a.now,a.r,a.by])))],
+mov:()=>['Stock movements','',box('All movements',tbl(['Date','Product','Reference','In','Out'],moves().map(m=>m.map((c,i)=>i>2?(c||'-'):c))))],
+sup:()=>['Suppliers',btn('+ Supplier','addSup()'),box('Suppliers',tbl(['Name','Contact','Phone','Balance due'],S.sup.map(s=>[s.name,s.contact,s.phone,U(S.pur.filter(p=>p.sup==s.id&&p.status!='cancelled').reduce((a,p)=>a+pTot(p)-p.paid,0))])))],
+pur:()=>['Purchases & receiving',btn('+ Purchase order','newPur()'),box('Purchase orders',tbl(['#','Date','Supplier','Items','Total','Paid','Status',''],S.pur.slice().reverse().map(p=>[p.id,p.date,supN(p.sup),p.items.map(l=>l.q+'× '+P(l.p).name).join(', '),U(pTot(p)),U(p.paid),tag(p.status,p.status=='received'?'ok':p.status=='cancelled'?'bad':'warn'),btn('PO','docPO('+p.id+')','g')+' '+(p.status=='pending'?btn('Receive','receive('+p.id+')')+' '+btn('Cancel','cancelPur('+p.id+')','r')+' ':'')+(p.status!='cancelled'&&p.paid<pTot(p)?btn('Pay','payPur('+p.id+')','g'):'')])))],
+spay:()=>['Supplier payments','',box('Payments made',tbl(['Date','Purchase','Supplier','Method','Amount'],S.spay.slice().reverse().map(x=>[x.date,'#'+x.pur,supN(S.pur.find(p=>p.id==x.pur).sup),x.method,U(x.amt)])))],
+sale:()=>['Sales',btn('+ New sale','newSale()'),box('Sales',tbl(['#','Date','Customer','Items','Total','Payment','',''],S.sales.slice().reverse().map(s=>[s.id,s.date,cusN(s.cus),s.items.map(l=>l.q+'× '+P(l.p).name).join(', '),U(sTot(s)),s.void?tag('void','bad'):tag(s.paid>=sTot(s)?'paid':'unpaid',s.paid>=sTot(s)?'ok':'warn'),s.method,s.void?'':[btn('Receipt','docSale('+s.id+',0)','g'),btn('Invoice','docSale('+s.id+',1)','g'),sTot(s)>s.paid?btn('Receive','rcvPay('+s.id+')'):'',btn('Void','voidSale('+s.id+')','r')].join(' ')])))],
+quo:()=>['Quotes',btn('+ Quote','newQuo()'),box('Quotes',tbl(['#','Date','Customer','Items','Total','Status',''],S.quo.slice().reverse().map(q=>[pad('QUO-',q.id),q.date,cusN(q.cus),q.items.map(l=>l.q+'× '+P(l.p).name).join(', '),U(tot(q.items)),tag(q.status,q.status=='converted'?'ok':q.status=='rejected'?'bad':'warn'),btn('Download','docQuo('+q.id+')','g')+' '+(q.status=='open'?btn('Convert to sale','quoSale('+q.id+')')+' '+btn('Reject',`quoX(${q.id},'rejected')`,'r'):'')])))],
+inv:()=>['Invoices','',cards([['Invoiced',U(rev())],['Collected',U(live().reduce((s,x)=>s+x.paid,0))],['Outstanding',U(live().reduce((s,x)=>s+sTot(x)-x.paid,0))]])+box('Invoices',tbl(['Invoice','Date','Customer','Total','Paid','Balance','Status',''],live().slice().reverse().map(s=>[pad('INV-',s.id),s.date,cusN(s.cus),U(sTot(s)),U(s.paid),U(sTot(s)-s.paid),tag(s.paid>=sTot(s)?'paid':s.paid?'partial':'unpaid',s.paid>=sTot(s)?'ok':'warn'),btn('Download','docSale('+s.id+',1)','g')+' '+(sTot(s)>s.paid?btn('Receive','rcvPay('+s.id+')'):'')])))],
+cus:()=>['Customers',btn('+ Customer','addCus()'),box('Customers',tbl(['Name','Phone','Purchases'],S.cus.map(c=>[c.name,c.phone,U(live().filter(s=>s.cus==c.id).reduce((a,s)=>a+sTot(s),0))])))],
+exp:()=>['Expenses',btn('+ Expense','addExp()'),cards([['Total expenses',U(exps())]])+box('Expenses',tbl(['Date','Title','Category','Method','Amount'],S.exp.slice().reverse().map(e=>[e.date,e.title,e.cat,e.method,U(e.amt)])))],
+inc:()=>['Income','',cards([['Sales revenue',U(rev())],['Collected',U(live().reduce((s,x)=>s+x.paid,0))],['Outstanding',U(live().reduce((s,x)=>s+sTot(x)-x.paid,0))]])+box('Income by sale',tbl(['Date','Sale','Customer','Amount','Gross profit'],live().map(s=>[s.date,'#'+s.id,cusN(s.cus),U(sTot(s)),U(sTot(s)-s.items.reduce((a,l)=>a+l.q*l.cost,0))])))],
+fin:()=>['Financial reports','',box('Profit & loss',tbl(['Line','Amount'],[['Revenue',U(rev())],['Cost of goods sold','-'+U(cogs())],['<b>Gross profit</b>','<b>'+U(rev()-cogs())+'</b>'],['Operating expenses','-'+U(exps())],['Salaries paid','-'+U(sal())],['<b>Net profit</b>','<b>'+U(rev()-cogs()-exps()-sal())+'</b>'],['Tax estimate ('+S.biz.tax+'% of profit)',U(Math.max(0,(rev()-cogs()-exps()-sal())*S.biz.tax/100))]]))+box('Expenses by category',tbl(['Category','Amount'],Object.entries(S.exp.reduce((o,e)=>(o[e.cat]=(o[e.cat]||0)+e.amt,o),{})).map(([k,v])=>[k,U(v)])))],
+emp:()=>['Employees',btn('+ Employee','addEmp()'),box('Staff',tbl(['Name','Title','Phone','Salary','Status'],S.emp.map(e=>[e.name,e.title,e.phone,U(e.salary),tag(e.status,'ok')])))],
+att:()=>['Attendance · '+today(),'',box('Mark today',tbl(['Employee','Today','Present days',''],S.emp.map(e=>{const a=S.att.find(x=>x.emp==e.id&&x.date==today());return[e.name,a?tag(a.st,a.st=='present'?'ok':'warn'):'-',S.att.filter(x=>x.emp==e.id&&x.st=='present').length,btn('Present',`mark(${e.id},'present')`)+' '+btn('Late',`mark(${e.id},'late')`,'g')+' '+btn('Absent',`mark(${e.id},'absent')`,'r')]})))],
+lv:()=>['Leave',btn('+ Request','reqLeave()'),box('Leave requests',tbl(['Employee','Type','From','To','Status',''],S.leave.map(l=>[empN(l.emp),l.type,l.from,l.to,tag(l.status,l.status=='approved'?'ok':l.status=='rejected'?'bad':'warn'),l.status=='pending'?btn('Approve',`setLeave(${l.id},'approved')`)+' '+btn('Reject',`setLeave(${l.id},'rejected')`,'r'):''])))],
+pay:()=>['Payroll',btn('Generate this month','genPay()'),box('Payslips',tbl(['Month','Employee','Basic','Deductions','Net','Paid','Status',''],S.pay.map(p=>[p.month,empN(p.emp),U(p.basic),U(p.ded),U(payNet(p)),U(p.paid),tag(p.paid>=payNet(p)?'paid':p.paid?'partial':'pending',p.paid>=payNet(p)?'ok':'warn'),btn('Payslip','docPay('+p.id+')','g')+' '+(p.paid<payNet(p)?btn('Pay','payEmp('+p.id+')'):'')])))],
+ppay:()=>['Salary payments','',box('Payments',tbl(['Date','Employee','Method','Reference','Amount'],S.ppay.map(x=>[x.date,empN(S.pay.find(p=>p.id==x.pay).emp),x.method,x.ref||'-',U(x.amt)])))],
+rep:()=>{const R={Sales:[['Date','Sale','Customer','Total','Payment'],live().map(s=>[s.date,'#'+s.id,cusN(s.cus),sTot(s),s.method])],Stock:[['Product','SKU','Qty','Value at cost'],S.prod.map(p=>[p.name,p.sku,p.qty,p.qty*p.cost])],Purchases:[['Date','Supplier','Total','Paid','Status'],S.pur.map(p=>[p.date,supN(p.sup),pTot(p),p.paid,p.status])],Finance:[['Item','Amount'],[['Revenue',rev()],['COGS',cogs()],['Expenses',exps()],['Salaries',sal()],['Net profit',rev()-cogs()-exps()-sal()]]],Receivables:[['Sale','Customer','Total','Paid','Balance'],live().filter(s=>sTot(s)>s.paid).map(s=>['#'+s.id,cusN(s.cus),sTot(s),s.paid,sTot(s)-s.paid])],Payables:[['PO','Supplier','Total','Paid','Balance'],S.pur.filter(p=>p.status!='cancelled'&&pTot(p)>p.paid).map(p=>['#'+p.id,supN(p.sup),pTot(p),p.paid,pTot(p)-p.paid])],HR:[['Employee','Title','Salary','Present days'],S.emp.map(e=>[e.name,e.title,e.salary,S.att.filter(a=>a.emp==e.id&&a.st=='present').length])]};window.R=R;const [h,r]=R[rt];return['Reports',btn('Export CSV',"csv(rt,R[rt][0],R[rt][1])"),`<div class="tabs">${Object.keys(R).map(k=>`<button class="btn s ${k==rt?'':'g'}" onclick="rt='${k}';go('rep')">${k}</button>`).join('')}</div>`+box(rt+' report',tbl(h,r))]},
+biz:()=>['Business profile',btn('Edit','editBiz()')+' '+btn('Backup','backup()','g'),box('Profile',tbl(['Field','Value'],Object.entries(S.biz).map(([k,v])=>[k,v])))],
+usr:()=>['Users',btn('+ Invite user','addUser()'),box('Users',tbl(['Name','Email','Role','Status',''],S.users.map(u=>[u.name,u.email,tag(u.role),tag(u.status,u.status=='active'?'ok':'warn'),u.role=='owner'?'':btn(u.status=='active'?'Suspend':'Activate','togU('+u.id+')','g')])))],
+rol:()=>['Roles & permissions','',box('Module access (role defaults · enforced on the server)',tbl(['Module',...ROLES],MODS.map(m=>[m,...ROLES.map(r=>`<input type="checkbox" style="width:auto" ${S.perm[r][m]?'checked':''} disabled>`)])))]};
+function go(k){cur=k;const[t,a,b]=PG[k]();$('#ttl').textContent=t;$('#act').innerHTML=a;$('#pg').innerHTML=b;sb.classList.remove('o');nav()}
+let open={Inventory:1};
+function nav(){const ok=g=>!g||['owner','super_admin'].includes(ROLE)||S.perm[ROLE]?.[g]!==false;
+sb.innerHTML=`<div class="brand"><i>Y</i><div><b>BMY</b><small>${esc(S.biz.name||'Business Management by Yefsa')}</small></div></div>`+NAV.filter(([g])=>ok(g)).map(([g,l])=>`<div class="grp">${g?`<button class="gt" onclick="open['${g}']=!open['${g}'];nav()">${g}<span>${open[g]||l.some(x=>x[0]==cur)?'−':'+'}</span></button>`:''}${!g||open[g]||l.some(x=>x[0]==cur)?l.map(([k,n])=>`<button class="nav ${k==cur?'on':''}" onclick="go('${k}')">${n}</button>`).join(''):''}</div>`).join('')+`<div class="grp" style="margin-top:auto;border-top:1px solid var(--line)"><small style="color:var(--mu);display:block;padding:8px">${esc(USER?.full_name)} · ${esc(ROLE)}</small><button class="nav" onclick="bizView()">Switch business</button><button class="nav" onclick="logout()">Log out</button></div>`}
+// ---------- sign-in ----------
+function screen(html){let d=$('#lg');if(!d){d=document.createElement('div');d.id='lg';d.className='m';d.style.background='var(--night)';document.body.append(d)}d.innerHTML=`<form>${`<div class="brand" style="padding:0 0 10px"><i>Y</i><div><b>BMY</b><small>Business Management by Yefsa</small></div></div>`+html}<p id="er" class="bad"></p></form>`;return d.querySelector('form')}
+const hide=()=>$('#lg')?.remove();
+function loginView(){const f=screen(`<label>Email</label><input name="email" type="email" autocomplete="username" required><label>Password</label><input name="password" type="password" autocomplete="current-password" required><div class="row"><button class="btn">Sign in</button></div>`);
+f.onsubmit=async e=>{e.preventDefault();const v=Object.fromEntries(new FormData(f));try{const r=await call('/api/auth/login','POST',v);TOK=r.token;USER=r.user;BIZS=r.businesses||[];sessionStorage.setItem('bmy_session_token',TOK);sessionStorage.setItem('bmy_session_businesses',JSON.stringify(BIZS));BIZ=BIZS.length==1?BIZS[0].business_id:0;sessionStorage.setItem('bmy_biz',BIZ);boot()}catch(x){$('#er').textContent=x.message}}}
+function pwView(){const f=screen(`<h3>Choose a new password</h3><label>Current password</label><input name="old" type="password" required><label>New password (8+ characters)</label><input name="new" type="password" minlength="8" required><div class="row"><button class="btn">Save</button></div>`);
+f.onsubmit=async e=>{e.preventDefault();try{await call('/api/auth/change-password','POST',Object.fromEntries(new FormData(f)));USER.must_change_password=false;boot()}catch(x){$('#er').textContent=x.message}}}
+function bizView(){const f=screen(`<h3>Select a business</h3>${BIZS.map(b=>`<button type="button" class="btn g" style="width:100%;margin:5px 0;text-align:left" data-b="${+b.business_id}">${esc(b.business_name)} · ${esc(b.role)}</button>`).join('')||'<p>Your account has no active business.</p>'}<div class="row"><button type="button" class="btn g" id="lo">Log out</button></div>`);
+f.querySelectorAll('[data-b]').forEach(b=>b.onclick=()=>{BIZ=+b.dataset.b;sessionStorage.setItem('bmy_biz',BIZ);boot()});f.querySelector('#lo').onclick=()=>logout()}
+function logout(){TOK='';USER=null;BIZ=0;ROLE='';sessionStorage.clear();sb.innerHTML='';$('#pg').innerHTML='';loginView()}
+async function boot(){hide();if(TOK&&!USER){try{USER=(await call('/api/auth/verify')).user;BIZS=JSON.parse(sessionStorage.getItem('bmy_session_businesses')||'[]')}catch(e){TOK=''}}
+if(!TOK)return loginView();if(USER.must_change_password)return pwView();if(!BIZS.some(b=>b.business_id==BIZ))return bizView();
+try{await load();nav();go('dash')}catch(e){screen('<p>'+esc(e.message)+'</p><div class="row"><button type="button" class="btn g" onclick="bizView()">Back</button></div>')}}
+boot();
+</script></body></html>
