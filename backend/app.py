@@ -8,6 +8,7 @@ from database import get_db_connection
 from auth import auth
 from extensions import limiter
 from permissions import require_business_access
+from modules import bp as modules_bp
 
 
 app = Flask(__name__)
@@ -21,6 +22,7 @@ origins = [
 CORS(app, resources={r"/api/*": {"origins": origins}})
 limiter.init_app(app)
 app.register_blueprint(auth)
+app.register_blueprint(modules_bp)
 
 
 @app.route("/", methods=["GET"])
