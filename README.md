@@ -11,10 +11,13 @@ BMY is the web application foundation for managing business operations. This pac
 - Live dashboard figures for sales, products, low stock, purchases, supplier balances, expenses and customers.
 - Six-month sales performance chart.
 - Recent sales, purchase and expense activity.
+- Stock management: view products and balances, record stock received or issued, and review the latest 100 stock movements.
+- Stock movements update the existing product quantity and create an audit record in `stock_adjustments` in one database transaction.
+- Prevents issuing more units than are currently available and requires a reason for every movement.
 - Responsive dark interface for mobile and desktop.
 - GitHub Pages deployment workflow for the repository-root frontend.
 
-Operational modules such as creating sales, managing stock, purchases, payroll and reports are not yet implemented in this current dashboard build. They can be added in later releases without replacing the database.
+Sales entry, purchase entry, payroll and full reporting modules are not yet implemented. Stock movements in this release are recorded directly in the Stock Management section; purchase and sales transactions do not yet automatically create stock movements.
 
 ## Repository structure
 
@@ -55,4 +58,4 @@ The frontend currently calls `https://bmy-api.yefsatech.online`. If that API dom
 
 ## Database safety
 
-This application uses the existing database. Do not run schema reset scripts, `DROP TABLE`, `TRUNCATE`, or database recreation commands. The dashboard uses read-only SQL queries.
+This application uses the existing database. Do not run schema reset scripts, `DROP TABLE`, `TRUNCATE`, or database recreation commands. The dashboard uses read-only SQL queries. The stock module reads existing product records and writes only the selected product's `quantity_in_stock` plus a corresponding `stock_adjustments` audit row. It does not reset, drop, truncate or recreate any table.

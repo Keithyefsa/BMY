@@ -40,3 +40,16 @@ footer{height:62px;border-top:1px solid #ffffff12;display:flex;align-items:cente
 .sales-chart-label{color:var(--muted);font-size:11px;font-weight:700}
 .sales-chart-note{grid-column:1/-1;margin:0;text-align:center;color:var(--muted);font-size:11px}
 @media(max-width:520px){.chart-panel{padding:16px}.sales-chart{gap:7px;min-height:165px}.sales-chart-column{min-height:145px}.sales-chart-track{height:105px}.sales-chart-amount{font-size:8px}.sales-chart-label{font-size:10px}}
+
+/* Stock management */
+.stock-panel{margin:28px 0 42px;padding:22px;background:#111e33;border:1px solid var(--line);border-radius:15px}
+.stock-heading{display:flex;justify-content:space-between;align-items:center;gap:14px}
+.stock-form{max-width:620px;margin:22px 0 32px;padding:20px;background:#172742;border:1px solid #ffffff16;border-radius:12px}
+.stock-form-title{display:flex;flex-direction:column;gap:5px;margin-bottom:16px}.stock-form-title strong{font-size:15px}.stock-form-title span{font-size:11px;color:var(--muted)}
+.stock-form label{display:block;margin:13px 0 7px;color:#dbe6f5;font-size:11px;font-weight:750}
+.stock-form input,.stock-form select,.stock-form textarea{width:100%;min-height:43px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#0b1527;color:var(--text);font:inherit;font-size:13px;outline:none}
+.stock-form textarea{resize:vertical}.stock-form input:focus,.stock-form select:focus,.stock-form textarea:focus{border-color:var(--blue);box-shadow:0 0 0 3px #3b82f622}
+.stock-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.stock-form .button{margin-top:17px}.stock-subheading{margin:25px 0 12px}.stock-subheading h3{font-size:16px;margin:0 0 5px}.table-wrap{width:100%;overflow-x:auto;border:1px solid var(--line);border-radius:10px;margin-bottom:22px}
+.data-table{width:100%;border-collapse:collapse;min-width:620px;font-size:12px}.data-table th,.data-table td{padding:12px 13px;text-align:left;border-bottom:1px solid #ffffff12;vertical-align:top}.data-table th{background:#172742;color:var(--muted);font-size:9px;letter-spacing:.8px;text-transform:uppercase}.data-table tr:last-child td{border-bottom:0}.data-table td{color:#e2eaf6}.stock-low{color:#fca5a5!important;font-weight:750}.stock-ok{color:#6ee7b7!important;font-weight:750}.table-empty{color:var(--muted)!important;text-align:center!important;padding:22px!important}
+@media(max-width:520px){.stock-panel{padding:15px}.stock-form{padding:15px}.stock-heading{align-items:flex-start;flex-direction:column}.stock-form-grid{grid-template-columns:1fr}}

@@ -199,6 +199,122 @@
     }
   }
 
+  function stockCell(text, className = "") {
+    const cell = document.createElement("td");
+    cell.textContent = text;
+    if (className) cell.className = className;
+    return cell;
+  }
+
+  async function loadStock() {
+    if (!currentBusiness) return;
+    setMessage("stockMessage", "Loading stock records…", true);
+    try {
+      const data = await api(`/api/business/${encodeURIComponent(currentBusiness.business_id)}/stock`);
+      const productSelect = $("stockProduct");
+      const selected = productSelect.value;
+      productSelect.replaceChildren();
+      const prompt = document.createElement("option");
+      prompt.value = "";
+      prompt.textContent = data.products.length ? "Choose a product" : "No products registered";
+      productSelect.append(prompt);
+
+      const productsBody = $("stockProducts");
+      productsBody.replaceChildren();
+      if (!data.products.length) {
+        const emptyRow = document.createElement("tr");
+        const emptyCell = stockCell("No products have been added to this business yet.", "table-empty");
+        emptyCell.colSpan = 5;
+        emptyRow.append(emptyCell);
+        productsBody.append(emptyRow);
+      }
+      data.products.forEach((product) => {
+        const option = document.createElement("option");
+        option.value = product.product_id;
+        option.textContent = `${product.product_name} · ${product.quantity} in stock`;
+        productSelect.append(option);
+
+        const row = document.createElement("tr");
+        row.append(
+          stockCell(product.product_name),
+          stockCell(product.sku || "—"),
+          stockCell(Number(product.quantity).toLocaleString()),
+          stockCell(Number(product.reorder_level).toLocaleString())
+        );
+        const status = stockCell(product.quantity <= product.reorder_level ? "Low stock" : "In stock", product.quantity <= product.reorder_level ? "stock-low" : "stock-ok");
+        row.append(status);
+        productsBody.append(row);
+      });
+      if (selected && data.products.some((p) => String(p.product_id) === selected)) productSelect.value = selected;
+
+      const historyBody = $("stockHistory");
+      historyBody.replaceChildren();
+      if (!data.movements.length) {
+        const empty = stockCell("No stock movements recorded yet.", "table-empty");
+        empty.colSpan = 6;
+        historyBody.append(empty);
+      }
+      data.movements.forEach((movement) => {
+        const row = document.createElement("tr");
+        const date = movement.date ? new Date(movement.date).toLocaleString() : "—";
+        const direction = movement.type === "increase" ? "Received" : "Issued";
+        const sign = movement.type === "increase" ? "+" : "−";
+        row.append(
+          stockCell(date), stockCell(movement.product_name),
+          stockCell(direction, movement.type === "increase" ? "stock-ok" : "stock-low"),
+          stockCell(`${sign}${movement.quantity_changed}`),
+          stockCell(Number(movement.new_quantity).toLocaleString()),
+          stockCell(`${movement.reason} · ${movement.performed_by}`)
+        );
+        historyBody.append(row);
+      });
+      setMessage("stockMessage", "Stock records are up to date.", true);
+    } catch (error) {
+      setMessage("stockMessage", error.message || "Unable to load stock records.");
+      if (error.status === 401) await signOut(true);
+    }
+  }
+
+  $("stockMovementForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!currentBusiness) return;
+    const button = $("saveStockMovementBtn");
+    const productId = $("stockProduct").value;
+    const quantity = Number($("stockQuantity").value);
+    const reason = $("stockReason").value.trim();
+    if (!productId || !Number.isInteger(quantity) || quantity <= 0 || !reason) {
+      setMessage("stockMessage", "Choose a product, enter a whole-number quantity and provide a reason.");
+      return;
+    }
+    button.disabled = true;
+    button.textContent = "Saving movement…";
+    setMessage("stockMessage", "Saving stock movement…", true);
+    try {
+      const result = await api(`/api/business/${encodeURIComponent(currentBusiness.business_id)}/stock/movements`, {
+        method: "POST",
+        body: JSON.stringify({
+          product_id: Number(productId),
+          type: $("stockMovementType").value,
+          quantity,
+          reason,
+          notes: $("stockNotes").value.trim()
+        })
+      });
+      $("stockMovementForm").reset();
+      setMessage("stockMessage", `${result.message} ${result.product_name}: ${result.previous_quantity} → ${result.new_quantity}.`, true);
+      await loadStock();
+      await loadDashboard(currentBusiness.business_id);
+    } catch (error) {
+      setMessage("stockMessage", error.message || "Unable to save stock movement.");
+      if (error.status === 401) await signOut(true);
+    } finally {
+      button.disabled = false;
+      button.textContent = "Save stock movement";
+    }
+  });
+
+  $("refreshStockBtn").addEventListener("click", loadStock);
+
   async function openBusiness(business) {
     setMessage("businessMessage", "Checking your access…", true);
     try {
@@ -210,6 +326,7 @@
       $("subscriptionValue").textContent = access.subscription_status || business.subscription_status || "—";
       showView("dashboardView");
       await loadDashboard(business.business_id);
+      await loadStock();
     } catch (error) {
       setMessage("businessMessage", error.message || "Unable to verify business access.");
       if (error.status === 401) await signOut(true);
