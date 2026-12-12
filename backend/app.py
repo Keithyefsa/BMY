@@ -1,7 +1,7 @@
 
 import os
 
-from flask import Flask, jsonify, g
+from flask import Flask, jsonify, g, request
 from flask_cors import CORS
 
 from database import get_db_connection
@@ -265,3 +265,132 @@ if __name__ == "__main__":
         port=int(os.getenv("PORT", 5000)),
         debug=False
     )
+
+
+@app.route(
+    "/api/business/<int:business_id>/stock",
+    methods=["GET"]
+)
+@require_business_access()
+def business_stock(business_id):
+    business_id = g.current_business_id
+    try:
+        with get_db_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    SELECT product_id, product_name, COALESCE(sku, ''),
+                           COALESCE(quantity_in_stock, 0),
+                           COALESCE(reorder_level, 0),
+                           COALESCE(selling_price, 0)
+                    FROM products
+                    WHERE business_id = %s
+                    ORDER BY product_name
+                """, (business_id,))
+                products = cursor.fetchall()
+
+                cursor.execute("""
+                    SELECT adjustment_id, product_name, adjustment_type,
+                           quantity_changed, previous_quantity, new_quantity,
+                           reason, performed_by_name, created_at
+                    FROM stock_adjustments
+                    WHERE business_id = %s
+                    ORDER BY created_at DESC, adjustment_id DESC
+                    LIMIT 100
+                """, (business_id,))
+                movements = cursor.fetchall()
+
+        return jsonify({
+            "products": [{
+                "product_id": row[0], "product_name": row[1], "sku": row[2],
+                "quantity": int(row[3] or 0), "reorder_level": int(row[4] or 0),
+                "selling_price": float(row[5] or 0)
+            } for row in products],
+            "movements": [{
+                "adjustment_id": row[0], "product_name": row[1],
+                "type": row[2], "quantity_changed": int(row[3]),
+                "previous_quantity": int(row[4]), "new_quantity": int(row[5]),
+                "reason": row[6], "performed_by": row[7],
+                "date": row[8].isoformat() if row[8] else None
+            } for row in movements]
+        }), 200
+    except Exception:
+        app.logger.exception("Stock records retrieval failed")
+        return jsonify({"error": "Unable to load stock records."}), 500
+
+
+@app.route(
+    "/api/business/<int:business_id>/stock/movements",
+    methods=["POST"]
+)
+@require_business_access(allowed_roles=["owner", "admin", "manager", "staff"])
+def create_stock_movement(business_id):
+    data = request.get_json(silent=True) or {}
+    try:
+        product_id = int(data.get("product_id"))
+        quantity = int(data.get("quantity"))
+        movement_type = str(data.get("type", "")).strip().lower()
+        reason = str(data.get("reason", "")).strip()
+        notes = str(data.get("notes", "")).strip()
+        if product_id <= 0 or quantity <= 0:
+            raise ValueError()
+    except (TypeError, ValueError):
+        return jsonify({"error": "Choose a product and enter a valid whole-number quantity."}), 400
+
+    if movement_type not in ("increase", "decrease"):
+        return jsonify({"error": "Choose stock received or stock issued."}), 400
+    if not reason:
+        return jsonify({"error": "A reason is required for every stock movement."}), 400
+
+    business_id = g.current_business_id
+    user_id = g.current_user_id
+    try:
+        with get_db_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    SELECT product_name, COALESCE(quantity_in_stock, 0)
+                    FROM products
+                    WHERE product_id = %s AND business_id = %s
+                    FOR UPDATE
+                """, (product_id, business_id))
+                product = cursor.fetchone()
+                if not product:
+                    return jsonify({"error": "That product was not found in this business."}), 404
+
+                product_name, previous = product[0], int(product[1] or 0)
+                if movement_type == "decrease" and quantity > previous:
+                    return jsonify({"error": f"Insufficient stock. Only {previous} units are available."}), 400
+                new_quantity = previous + quantity if movement_type == "increase" else previous - quantity
+
+                cursor.execute("""
+                    UPDATE products
+                    SET quantity_in_stock = %s
+                    WHERE product_id = %s AND business_id = %s
+                """, (new_quantity, product_id, business_id))
+
+                cursor.execute("""
+                    SELECT full_name FROM app_users WHERE user_id = %s
+                """, (user_id,))
+                user = cursor.fetchone()
+                performed_by = user[0] if user else "Business user"
+
+                cursor.execute("""
+                    INSERT INTO stock_adjustments (
+                        business_id, product_id, product_name, user_id,
+                        performed_by_name, adjustment_type, quantity_changed,
+                        previous_quantity, new_quantity, reason, notes
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """, (
+                    business_id, product_id, product_name, user_id,
+                    performed_by, movement_type, quantity, previous,
+                    new_quantity, reason, notes or None
+                ))
+
+        return jsonify({
+            "message": "Stock movement recorded successfully.",
+            "product_name": product_name,
+            "previous_quantity": previous,
+            "new_quantity": new_quantity
+        }), 201
+    except Exception:
+        app.logger.exception("Stock movement could not be saved")
+        return jsonify({"error": "Unable to save this stock movement."}), 500
