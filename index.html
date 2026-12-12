@@ -101,6 +101,32 @@
           <div id="recentActivity" class="activity-list"><p class="empty-activity">Loading recent activity…</p></div>
         </div>
         <div id="dashboardMessage" class="message" role="status" aria-live="polite"></div>
+
+        <section class="stock-panel">
+          <div class="section-heading stock-heading">
+            <div><h2>Stock management</h2><p>View quantities and record stock received or issued.</p></div>
+            <button id="refreshStockBtn" class="button button-quiet" type="button">Refresh stock ↻</button>
+          </div>
+          <form id="stockMovementForm" class="stock-form">
+            <div class="stock-form-title"><strong>Record a stock movement</strong><span>Every movement is saved in the stock history.</span></div>
+            <label for="stockProduct">Product</label>
+            <select id="stockProduct" required><option value="">Loading products…</option></select>
+            <div class="stock-form-grid">
+              <div><label for="stockMovementType">Movement</label><select id="stockMovementType" required><option value="increase">Stock received (+)</option><option value="decrease">Stock issued (-)</option></select></div>
+              <div><label for="stockQuantity">Quantity</label><input id="stockQuantity" type="number" min="1" step="1" required placeholder="e.g. 10"></div>
+            </div>
+            <label for="stockReason">Reason</label>
+            <input id="stockReason" type="text" maxlength="250" required placeholder="e.g. New delivery, damaged goods, internal use">
+            <label for="stockNotes">Additional notes (optional)</label>
+            <textarea id="stockNotes" rows="2" maxlength="1000" placeholder="Reference or other details"></textarea>
+            <button id="saveStockMovementBtn" class="button button-primary" type="submit">Save stock movement</button>
+            <p id="stockMessage" class="message" role="status" aria-live="polite"></p>
+          </form>
+          <div class="section-heading stock-subheading"><div><h3>Current stock</h3><p>Quantities update immediately after a movement is saved.</p></div></div>
+          <div class="table-wrap"><table class="data-table"><thead><tr><th>Product</th><th>SKU</th><th>In stock</th><th>Reorder at</th><th>Status</th></tr></thead><tbody id="stockProducts"><tr><td colspan="5">Loading stock…</td></tr></tbody></table></div>
+          <div class="section-heading stock-subheading"><div><h3>Stock movement history</h3><p>Latest 100 movements for this business.</p></div></div>
+          <div class="table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>Product</th><th>Movement</th><th>Change</th><th>Balance</th><th>Reason / recorded by</th></tr></thead><tbody id="stockHistory"><tr><td colspan="6">Loading history…</td></tr></tbody></table></div>
+        </section>
       </section>
     </main>
     <footer><span>© <span id="year"></span> YEFSATECH</span><span>Business Management by Yefsa</span></footer>
