@@ -47,7 +47,7 @@ textarea{min-height:64px;resize:vertical}input[type=checkbox]{width:auto}
 .sbp{margin:8px 12px;padding:12px;border-radius:12px;background:linear-gradient(135deg,rgba(31,107,255,.2),rgba(44,200,245,.14));border:1px solid var(--ls);font-size:12px}.sbp b{display:block;font-family:Sora;margin-bottom:2px}.sbp a{color:var(--cyan);font-weight:600;text-decoration:none}
 .foot{color:var(--mu);font-size:12px;text-align:center;padding:14px 0 4px}.foot a{color:var(--cyan);text-decoration:none}
 .pw{position:relative}.pw input{padding-right:68px}.eye{position:absolute;right:6px;top:50%;transform:translateY(-50%);background:var(--p2);border:1px solid var(--line);color:var(--ink);border-radius:7px;padding:3px 9px;font:600 11px Inter;cursor:pointer}
-.lock{text-align:center;padding:40px 16px}.lock .big{font-size:42px}.lock h2{margin:8px 0}.lock p{color:var(--mu);max-width:460px;margin:6px auto 16px}
+.lock{text-align:center;padding:40px 16px}.lock .big{font-size:42px}.lock h2{margin:8px 0}.lock p{color:var(--mu);max-width:460px;margin:6px auto 16px}.lock .actions{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;margin:18px auto 0}.lock .actions .btn{display:block;width:min(100%,320px);margin:0;text-align:center}.lock .actions a{white-space:normal;line-height:1.35}
 .plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}.plans .card.cur{border-color:var(--blue);outline:2px solid var(--blue);outline-offset:-2px}.plans ul{padding-left:18px;margin:8px 0;color:var(--mu);font-size:13px}
 .kv td:first-child{color:var(--mu);width:38%}
 a.lnk{color:var(--cyan);text-decoration:none;font-weight:600}
@@ -95,8 +95,8 @@ const PL=(p,m,b)=>call('/api/platform'+p,m,b);
 const A=(p,m,b)=>api(p,m,b).then(()=>0,e=>e.message);
 async function load(){const d=await api('/data');ROLE=d.role;Object.assign(S,d)}
 async function loadPlat(){S.plat=await PL('/overview')}
-async function refresh(){try{plat?await loadPlat():await load()}catch(e){alert(e.message)}go(cur)}
-async function act(p){try{await p}catch(e){alert(e.message)}await refresh()}
+async function refresh(saved=false){try{plat?await loadPlat():await load()}catch(e){if(saved)alert('Saved successfully, but BMY could not refresh the latest data. Reopen this page to check the updated records.');else alert(e.message)}go(cur)}
+async function act(p){try{await p;await refresh(true)}catch(e){alert(e.message);await refresh()}}
 async function save(name,data){const dl=await window.claude?.use?.('downloads');if(dl){try{await dl.save({filename:name,data})}catch(e){}return}const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data]));a.download=name;a.click()}
 // ---------- plan, permissions ----------
 const FEAT=f=>!f||S.feat.includes(f),LVL=m=>m?(ROLE=='super_admin'?2:(S.me[m]??0)):2;
@@ -140,7 +140,7 @@ fields.filter(f=>f.lines).forEach(f=>{const c=fm.querySelector(`[data-lines="${f
 m.querySelector('#x').onclick=()=>m.remove();
 fm.onsubmit=async e=>{e.preventDefault();const v={},er=fm.querySelector('.er'),sub=fm.querySelector('.btn:not(.g)');er.textContent='';
 try{for(const f of fields){if(f.lines)v[f.k]=[...fm.querySelectorAll(`[data-lines="${f.k}"] .ln`)].map(r=>({p:+r.querySelector('.p').value,q:+r.querySelector('.q').value,c:+(r.querySelector('.c')?.value)||0})).filter(x=>x.p&&x.q>0);else if(f.t=='file'){const fl=fm.querySelector(`[name="${f.k}"]`).files[0];if(fl)v[f.k]=await imgData(fl)}else v[f.k]=fm.querySelector(`[name="${f.k}"]`).value}}catch(x){er.textContent=x.message;return}
-sub.disabled=true;let r;try{r=await save(v)}catch(x){r=x.message}sub.disabled=false;if(r){er.textContent=r;return}m.remove();await refresh()};
+sub.disabled=true;let r;try{r=await save(v)}catch(x){r=x.message}sub.disabled=false;if(r){er.textContent=r;return}m.remove();await refresh(true)};
 const first=fm.querySelector('input:not([type=file]),select,textarea');if(first&&matchMedia('(hover:hover)').matches)first.focus();return fm}
 // ---------- money helpers ----------
 const sTot=s=>s.items.reduce((a,l)=>a+l.q*l.price,0),pTot=p=>p.items.reduce((a,l)=>a+l.q*l.cost,0),tot=a=>a.reduce((s,i)=>s+i.q*(i.price??i.cost),0);
@@ -339,7 +339,7 @@ padm(){const b=S.plat.businesses,on=b.filter(x=>x.active);return['Platform overv
 pbiz:()=>['Businesses',btn('+ Business','newBiz()'),lbox('All businesses','pbiz',['Business','Owner','Plan','Users','Sales','Status','Created',''],S.plat.businesses.map(x=>[esc(x.name)+'<br><small style="color:var(--mu)">'+esc(x.type)+'</small>',esc(x.owner||'-')+'<br><small style="color:var(--mu)">'+esc(x.owner_email||'')+'</small>',tag(x.plan),x.users,U(x.sales),tag(x.active?'active':'deactivated',x.active?'ok':'bad'),x.date,btn('Open','openBiz('+x.id+')')+' '+btn(x.active?'Deactivate':'Activate','setBiz('+x.id+','+!x.active+')',x.active?'r':'')+' '+btn('Plan','setPlan('+x.id+')','g')+' '+btn('Edit','editPBiz('+x.id+')','g')+' '+btn('Reset owner','resetOwner('+x.id+')','g')]),6)],
 preq:()=>['Password requests','',lbox('People who asked for a password reset','preq',['Requested','Name','Email',''],S.plat.requests.map(r=>[r.date.slice(0,10),esc(r.name),esc(r.email),btn('Create temporary password','resetAcct('+r.uid+')')+' '+btn('Dismiss','dismissReq('+r.id+')','g')]),0)]};
 let REPT='Sales';
-function upgradeBox(f){const p=PLAN_OF[f]||'basic';return `<div class="lock"><div class="big">🔒</div><h2>Included in the ${PNAME[p]} plan</h2><p>This feature is not part of your ${PNAME[S.plan]} plan. Upgrade to unlock it, together with everything else in ${PNAME[p]}.</p><a class="btn" style="text-decoration:none;display:inline-block" href="${SITE}" target="_blank" rel="noopener">Contact YefsaTech to upgrade</a> ${LVL('Settings')>=1?'<button class="btn g" onclick="go(\'plan\')">Compare plans</button>':''}</div>`}
+function upgradeBox(f){const p=PLAN_OF[f]||'basic';return `<div class="lock"><div class="big">🔒</div><h2>Included in the ${PNAME[p]} plan</h2><p>This feature is not part of your ${PNAME[S.plan]} plan. Upgrade to unlock it, together with everything else in ${PNAME[p]}.</p><div class="actions"><a class="btn" style="text-decoration:none" href="${SITE}" target="_blank" rel="noopener">Contact YefsaTech to upgrade</a>${LVL('Settings')>=1?'<button class="btn g" onclick="go(\'plan\')">Compare plans</button>':''}</div></div>`}
 // ---------- navigation, page switching ----------
 function visible(it){return !it[2]||LVL(it[2])>=1}
 function go(k){cur=k;sb.classList.remove('o');const it=plat?null:ITEM[k];let r;
