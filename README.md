@@ -6,18 +6,28 @@ BMY is the web application foundation for managing business operations. This pac
 
 BMY is a full business management system on the existing Flask API and Neon PostgreSQL database.
 
-- **Sign-in and access:** email and password, business selection, forced password change for new users, server-side role checks on every request.
-- **Dashboard:** revenue, expenses, profit, stock value, low stock, supplier balances.
-- **Inventory:** products, stock levels, adjustments (audited in `stock_adjustments`) and a movements log.
-- **Purchases:** suppliers, purchase orders, receiving (updates stock and cost) and supplier payments.
-- **Sales:** multi-item sales, customers, customer payments, voiding (restores stock), quotes with convert-to-sale.
-- **Documents:** receipts, invoices, quotes, purchase orders and payslips, downloaded as printable HTML.
-- **Finance:** expenses, income, profit and loss.
-- **HR and payroll:** employees, attendance, leave, payroll generation and salary payments.
-- **Reports:** sales, stock, purchases, finance, HR, receivables and payables, with CSV export.
-- **Settings:** business profile, users and roles.
+- **Access:** email and password with a show-password toggle, forgot-password requests, a password-change reminder on the 1st of every month, business selection, and server-side role checks on every request.
+- **Plans:** Free, Basic and Premium. The platform admin sets a business's plan; features above the plan are locked in the menu and refused by the server. Free businesses show YefsaTech adverts in the app and on printed documents.
+- **Themes:** dark (default) and light, switchable from the top bar and the sign-in screen.
+- **Inventory:** products, stock levels, adjustments, movements and stock counts.
+- **Purchases:** suppliers, purchase orders with many items, receiving, supplier payments and returns to suppliers.
+- **Sales:** many-item sales, customers (edit, delete, statements), customer payments, voids, quotes with convert-to-sale, invoices and customer returns.
+- **Documents:** receipts, invoices, quotes, purchase orders, payslips and statements with the business logo, address, tax number, payment details and footer. They open ready to print.
+- **Finance:** expenses (edit and delete), income, profit and loss, and an asset register with straight-line depreciation.
+- **HR and payroll:** employees, attendance, leave, payroll with NSSF and PAYE settings, editable payslips and salary payments.
+- **Reports:** sales, stock, purchases, finance, receivables, payables, assets, profit by product, returns and HR, with CSV export.
+- **Settings:** business profile, users (roles, suspend, reset password), editable role permissions, audit log and plan overview.
+- **Platform console (super admin):** create, edit, activate and deactivate businesses, change plans, reset owner passwords and handle password requests.
+- **Lists:** every list has search, date filters and paging.
 
-Stock and money changes run in a single database transaction. Payroll deductions are a flat 5 percent placeholder (`payroll_generate` in `backend/modules.py`); change it to your PAYE and NSSF rules.
+| Feature | Free | Basic | Premium |
+| --- | --- | --- | --- |
+| Users / products | 2 / 30 | 5 / 500 | unlimited |
+| Products, stock, sales and receipts, customers, expenses, sales and stock reports | yes | yes | yes |
+| Adjustments, movements, stock counts, suppliers, purchases, quotes, invoices, income, financial reports, asset register, more reports, role permissions | no | yes | yes |
+| HR, attendance, leave, payroll, returns, statements, audit log, advanced reports, no adverts | no | no | yes |
+
+Payroll uses a configurable NSSF percentage (default 5) and Uganda PAYE bands. Verify the current rates with URA before relying on them, or set PAYE to Off in Business profile and enter deductions yourself. Stock and money changes run in a single database transaction.
 
 ## Install as an app
 
