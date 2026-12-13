@@ -78,7 +78,7 @@ Configure these environment variables in Render:
 
 - `DATABASE_URL`: the connection string for the existing Neon database.
 - `BMY_SECRET_KEY`: the existing Flask signing secret. Keep the current value so existing sessions remain valid.
-- `FRONTEND_ORIGINS`: `https://keithyefsa.github.io,https://bmy.yefsatech.online` (add any other exact trusted frontend origins only if needed).
+- `FRONTEND_ORIGINS`: `https://keithyefsa.github.io` (add any other exact trusted frontend origins only if needed).
 
 The frontend currently calls `https://bmy-api.yefsatech.online`. If that API domain changes, update the `API` constant in the script section of `index.html`.
 
