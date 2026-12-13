@@ -30,7 +30,20 @@ table{width:100%;border-collapse:collapse;min-width:520px}th{color:var(--mu);fon
 label{display:block;color:var(--mu);font-size:12px;margin:10px 0 3px}input,select,textarea{width:100%;background:var(--night);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:9px;font:inherit}
 .row{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
 @media(max-width:800px){aside{position:fixed;inset:0 auto 0 0;transform:translateX(-100%);transition:.2s;padding-top:env(safe-area-inset-top,0)}aside.o{transform:none}#mb{display:block}main{padding:16px}}
+#ld{position:fixed;inset:0;z-index:100;display:grid;place-items:center;background:rgba(5,10,26,.94);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);opacity:0;visibility:hidden;transition:opacity .25s,visibility .25s}
+#ld.on{opacity:1;visibility:visible}#ld .w{text-align:center;padding:24px}
+.orb{position:relative;width:128px;height:128px;margin:0 auto 22px}
+.orb img{position:absolute;inset:22px;width:84px;height:84px;border-radius:22px;box-shadow:0 0 38px rgba(44,200,245,.35);animation:pu 1.8s ease-in-out infinite}
+.orb i{position:absolute;inset:0;border-radius:50%;border:3px solid transparent;border-top-color:var(--cyan);border-right-color:var(--blue);animation:sp 1.2s linear infinite}
+.orb i+i{inset:9px;border-top-color:transparent;border-right-color:transparent;border-bottom-color:var(--blue);border-left-color:var(--cyan);opacity:.55;animation-duration:1.9s;animation-direction:reverse}
+#ld h2{font-size:30px;letter-spacing:.28em;margin:0 0 4px 0.28em;background:linear-gradient(90deg,var(--blue),var(--cyan));-webkit-background-clip:text;background-clip:text;color:transparent}
+#ld small{color:var(--mu)}#ld p{margin:18px 0 0;color:var(--ink);font-size:13px}
+#ld p:after{content:'';animation:dt 1.4s steps(4,end) infinite}
+.bar{width:170px;height:3px;background:var(--line);border-radius:3px;margin:12px auto 0;overflow:hidden}.bar b{display:block;width:42%;height:100%;border-radius:3px;background:linear-gradient(90deg,var(--blue),var(--cyan));animation:sl 1.3s ease-in-out infinite}
+@keyframes sp{to{transform:rotate(360deg)}}@keyframes pu{50%{transform:scale(1.07);box-shadow:0 0 54px rgba(31,107,255,.55)}}@keyframes sl{0%{transform:translateX(-110%)}100%{transform:translateX(250%)}}@keyframes dt{0%{content:''}25%{content:'.'}50%{content:'..'}75%,100%{content:'...'}}
+@media(prefers-reduced-motion:reduce){.orb i,.orb img,.bar b{animation-duration:4s}}
 </style></head><body>
+<div id="ld" class="on" role="status" aria-live="polite"><div class="w"><div class="orb"><i></i><i></i><img src="yefsatech-icon-192.png" alt=""></div><h2 class="brandname" style="font-family:Sora,sans-serif">BMY</h2><small>Business Management by Yefsa</small><p>Loading</p><div class="bar"><b></b></div></div></div>
 <aside id="sb"></aside>
 <main><div class="top"><button class="btn g" id="mb" onclick="sb.classList.toggle('o')">☰</button><h1 id="ttl"></h1><span id="act"></span></div><div id="pg"></div></main>
 <script>
@@ -53,7 +66,11 @@ const F=(k,l,t,v)=>({k,l,t,v}),O=(k,l,o)=>({k,l,o});
 const csv=(n,h,rows)=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([[h,...rows].map(r=>r.map(c=>`"${String(c).replace(/<[^>]+>/g,'')}"`).join(',')).join('\n')],{type:'text/csv'}));a.download=n+'.csv';a.click()};
 // ---------- API layer ----------
 const API='https://bmy-api.yefsatech.online';
-async function call(path,method='GET',body){const h={};if(body)h['Content-Type']='application/json';if(TOK)h.Authorization='Bearer '+TOK;
+let busy=0,ldT=Date.now();
+function busyOn(){busy++;if(busy==1){ldT=Date.now();$('#ld').classList.add('on')}}
+function busyOff(){busy=Math.max(0,busy-1);if(!busy)setTimeout(()=>{if(!busy)$('#ld').classList.remove('on')},Math.max(0,450-(Date.now()-ldT)))}
+async function call(path,method,body){busyOn();try{return await call0(path,method,body)}finally{busyOff()}}
+async function call0(path,method='GET',body){const h={};if(body)h['Content-Type']='application/json';if(TOK)h.Authorization='Bearer '+TOK;
 let r;try{r=await fetch(API+path,{method,headers:h,body:body?JSON.stringify(body):undefined})}catch(e){throw new Error('Cannot reach the server. Check your connection.')}
 const j=await r.json().catch(()=>({}));if(r.status==401&&TOK&&!path.includes('/login')){logout();throw new Error(j.error||'Session expired.')}
 if(!r.ok)throw new Error(j.error||j.message||'Request failed ('+r.status+')');return j}
@@ -178,7 +195,8 @@ f.onsubmit=async e=>{e.preventDefault();try{await call('/api/auth/change-passwor
 function bizView(){const f=screen(`<h3>Select a business</h3>${BIZS.map(b=>`<button type="button" class="btn g" style="width:100%;margin:5px 0;text-align:left" data-b="${+b.business_id}">${esc(b.business_name)} · ${esc(b.role)}</button>`).join('')||'<p>Your account has no active business.</p>'}<div class="row"><button type="button" class="btn g" id="lo">Log out</button></div>`);
 f.querySelectorAll('[data-b]').forEach(b=>b.onclick=()=>{BIZ=+b.dataset.b;sessionStorage.setItem('bmy_biz',BIZ);boot()});f.querySelector('#lo').onclick=()=>logout()}
 function logout(){plat=false;TOK='';USER=null;BIZ=0;ROLE='';sessionStorage.clear();sb.innerHTML='';$('#pg').innerHTML='';loginView()}
-async function boot(){hide();if(TOK&&!USER){try{USER=(await call('/api/auth/verify')).user;BIZS=JSON.parse(sessionStorage.getItem('bmy_session_businesses')||'[]')}catch(e){TOK=''}}
+async function boot(){busyOn();try{await boot0()}finally{busyOff()}}
+async function boot0(){hide();if(TOK&&!USER){try{USER=(await call('/api/auth/verify')).user;BIZS=JSON.parse(sessionStorage.getItem('bmy_session_businesses')||'[]')}catch(e){TOK=''}}
 if(!TOK)return loginView();if(USER.must_change_password)return pwView();if(USER.is_super_admin&&!BIZ){plat=true;try{await loadPlat();nav();go('padm')}catch(e){screen('<p>'+esc(e.message)+'</p><div class="row"><button type="button" class="btn g" onclick="logout()">Log out</button></div>')}return}
 plat=false;if(!USER.is_super_admin&&!BIZS.some(b=>b.business_id==BIZ))return bizView();
 try{await load();nav();go('dash')}catch(e){screen('<p>'+esc(e.message)+'</p><div class="row"><button type="button" class="btn g" onclick="bizView()">Back</button></div>')}}
