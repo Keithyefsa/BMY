@@ -644,3 +644,112 @@ def change_password():
             raise Bad("Current password is incorrect.", 403)
         cur.execute("UPDATE app_users SET password_hash=%s, must_change_password=FALSE WHERE user_id=%s", (generate_password_hash(new), uid))
     return run(go)
+
+
+# ---------------------------------------------------------------- platform console (super admin only)
+PLANS = ("free", "basic", "premium")
+
+
+def platform_admin(view):
+    from functools import wraps
+
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        header = request.headers.get("Authorization", "")
+        try:
+            uid = get_serializer().loads(header[7:].strip(), max_age=TOKEN_MAX_AGE).get("user_id")
+        except (BadSignature, SignatureExpired, TypeError, AttributeError):
+            return jsonify({"error": "Please log in again."}), 401
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""SELECT 1 FROM platform_admins pa JOIN app_users u ON u.user_id = pa.user_id
+                    WHERE pa.user_id = %s AND u.account_status = 'active'""", (uid,))
+                if not cur.fetchone():
+                    return jsonify({"error": "Platform administrator access required."}), 403
+        g.platform_user_id = uid
+        return view(*args, **kwargs)
+    return wrapped
+
+
+@bp.get("/api/platform/overview")
+@platform_admin
+def platform_overview():
+    def go(cur):
+        biz = many(cur, """SELECT b.business_id AS id, b.business_name AS name, COALESCE(b.business_type,'') AS type,
+            COALESCE(b.business_email,'') AS email, COALESCE(b.business_phone,'') AS phone, COALESCE(b.subscription_status,'free') AS plan,
+            b.is_active AS active, b.created_at AS date,
+            (SELECT COUNT(*) FROM business_users x WHERE x.business_id = b.business_id AND x.membership_status = 'active') AS users,
+            (SELECT COALESCE(SUM(total_amount),0) FROM sales s WHERE s.business_id = b.business_id AND NOT s.is_voided) AS sales,
+            o.full_name AS owner, o.email AS owner_email
+            FROM businesses b LEFT JOIN LATERAL (SELECT u.full_name, u.email FROM business_users bu JOIN app_users u ON u.user_id = bu.user_id
+                WHERE bu.business_id = b.business_id AND bu.role = 'owner' ORDER BY bu.membership_id LIMIT 1) o ON TRUE
+            ORDER BY b.business_id""")
+        return {"businesses": biz, "users": one(cur, "SELECT COUNT(*) AS n FROM app_users")["n"]}
+    return run(go)
+
+
+@bp.post("/api/platform/businesses")
+@platform_admin
+def platform_create_business():
+    body = request.get_json(silent=True) or {}
+
+    def go(cur):
+        name, plan = text(body, "name"), text(body, "plan", False, 30) or "free"
+        email, owner = text(body, "owner_email").lower(), text(body, "owner_name")
+        if plan not in PLANS:
+            raise Bad("Plan must be free, basic or premium.")
+        currency = text(body, "currency", False, 10) or "UGX"
+        vals = (name, text(body, "type", False, 100), text(body, "email", False), text(body, "phone", False, 30), text(body, "address", False, 500), currency)
+        bid = one(cur, """INSERT INTO businesses (business_name, business_type, business_email, business_phone, business_address, currency, subscription_status)
+            VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING business_id""", (*vals, plan))["business_id"]
+        cur.execute("""INSERT INTO business_settings (business_id, business_name, business_email, business_phone, business_address, currency)
+            VALUES (%s,%s,%s,%s,%s,%s)""", (bid, name, vals[2], vals[3], vals[4], currency))
+        temp, user = None, one(cur, "SELECT user_id FROM app_users WHERE LOWER(email)=%s", (email,))
+        if not user:
+            temp = secrets.token_urlsafe(9)
+            user = one(cur, "INSERT INTO app_users (full_name, email, password_hash, account_status, must_change_password) VALUES (%s,%s,%s,'active',TRUE) RETURNING user_id",
+                       (owner, email, generate_password_hash(temp)))
+        cur.execute("INSERT INTO business_users (business_id, user_id, role, membership_status) VALUES (%s,%s,'owner','active')", (bid, user["user_id"]))
+        return {"business_id": bid, "temporary_password": temp}
+    return run(go)
+
+
+@bp.post("/api/platform/businesses/<int:bid>/status")
+@platform_admin
+def platform_set_status(bid):
+    active = bool((request.get_json(silent=True) or {}).get("active"))
+
+    def go(cur):
+        cur.execute("UPDATE businesses SET is_active=%s WHERE business_id=%s", (active, bid))
+        if not cur.rowcount:
+            raise Bad("Business not found.", 404)
+    return run(go)
+
+
+@bp.post("/api/platform/businesses/<int:bid>/plan")
+@platform_admin
+def platform_set_plan(bid):
+    plan = (request.get_json(silent=True) or {}).get("plan")
+
+    def go(cur):
+        if plan not in PLANS:
+            raise Bad("Plan must be free, basic or premium.")
+        cur.execute("UPDATE businesses SET subscription_status=%s WHERE business_id=%s", (plan, bid))
+        if not cur.rowcount:
+            raise Bad("Business not found.", 404)
+    return run(go)
+
+
+@bp.post("/api/platform/businesses/<int:bid>/reset-owner")
+@platform_admin
+def platform_reset_owner(bid):
+    def go(cur):
+        o = one(cur, """SELECT bu.user_id FROM business_users bu WHERE bu.business_id=%s AND bu.role='owner' ORDER BY bu.membership_id LIMIT 1""", (bid,))
+        if not o:
+            raise Bad("This business has no owner.", 404)
+        if o["user_id"] == g.platform_user_id:
+            raise Bad("Use Change password for your own account.")
+        temp = secrets.token_urlsafe(9)
+        cur.execute("UPDATE app_users SET password_hash=%s, must_change_password=TRUE WHERE user_id=%s", (generate_password_hash(temp), o["user_id"]))
+        return {"temporary_password": temp}
+    return run(go)

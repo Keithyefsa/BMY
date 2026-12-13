@@ -114,7 +114,7 @@ def require_business_access(allowed_roles=None):
                         # 5. Confirm selected business exists
                         cursor.execute("""
                             SELECT business_id, business_name,
-                                   subscription_status
+                                   subscription_status, is_active
                             FROM businesses
                             WHERE business_id = %s
                             LIMIT 1
@@ -149,6 +149,11 @@ def require_business_access(allowed_roles=None):
                             if membership[1] != "active":
                                 return jsonify({
                                     "error": "Your business membership is not active."
+                                }), 403
+
+                            if not business[3]:
+                                return jsonify({
+                                    "error": "This business account is deactivated. Contact the platform administrator."
                                 }), 403
 
                             role = membership[0]

@@ -88,7 +88,8 @@ def login():
                         b.business_name,
                         bu.role,
                         bu.membership_status,
-                        b.subscription_status
+                        b.subscription_status,
+                        b.is_active
                     FROM business_users bu
                     JOIN businesses b
                       ON b.business_id = bu.business_id
@@ -115,7 +116,7 @@ def login():
                 "subscription_status": row[4]
             }
             for row in memberships
-            if row[3] == "active"
+            if row[3] == "active" and row[5]
         ]
 
         token = get_serializer().dumps({
@@ -179,6 +180,13 @@ def verify_token():
 
                 user = cursor.fetchone()
 
+                cursor.execute("""
+                    SELECT 1 FROM platform_admins
+                    WHERE user_id = %s LIMIT 1
+                """, (user_id,))
+
+                is_super_admin = cursor.fetchone() is not None
+
         if not user:
             return jsonify({
                 "error": "Account no longer exists."
@@ -195,7 +203,8 @@ def verify_token():
                 "user_id": user[0],
                 "full_name": user[1],
                 "email": user[2],
-                "must_change_password": user[4]
+                "must_change_password": user[4],
+                "is_super_admin": is_super_admin
             }
         }), 200
 
