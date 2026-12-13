@@ -19,6 +19,14 @@ BMY is a full business management system on the existing Flask API and Neon Post
 
 Stock and money changes run in a single database transaction. Payroll deductions are a flat 5 percent placeholder (`payroll_generate` in `backend/modules.py`); change it to your PAYE and NSSF rules.
 
+## Install as an app
+
+BMY is an installable web app (PWA). On Android and desktop Chrome use the **Install app** button in the side panel; on iPhone use Share, then Add to Home Screen. It needs an internet connection for business data.
+
+## Install as an app
+
+BMY is a Progressive Web App named **BMY** with the YefsaTech icon. On Android Chrome use the **Install BMY app** button in the side panel (or the browser menu, Install app). On iPhone use Safari, Share, Add to Home Screen. On desktop Chrome or Edge use the install icon in the address bar. Business data always loads live from the server, so a connection is needed to work.
+
 ## Upgrading an existing database
 
 Run `backend/migration.sql` once in the Neon SQL Editor. It only adds `quotes`, `quote_items`, `attendance` and `leave_requests`.
@@ -38,12 +46,16 @@ BMY/
 │   ├── permissions.py
 │   └── requirements.txt
 ├── index.html
+├── manifest.json
+├── service-worker.js
+├── yefsatech-icon-192.png
+├── yefsatech-icon-512.png
 └── README.md
 ```
 
 ## GitHub Pages deployment
 
-The workflow publishes only `index.html` from the repository root. In GitHub, set Pages deployment to **GitHub Actions**. Push changes to the `main` branch to trigger deployment.
+The workflow publishes `index.html`, `manifest.json`, `service-worker.js` and the YefsaTech icon files (`yefsatech-icon-*.png`) from the repository root. In GitHub, set Pages deployment to **GitHub Actions**. Push changes to the `main` branch to trigger deployment.
 
 ## Render backend deployment
 
