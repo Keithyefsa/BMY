@@ -1,27 +1,52 @@
-"""BMY business modules API: inventory, purchases, sales, quotes, finance, HR, payroll, settings.
-Every endpoint uses the existing require_business_access() check, so membership and roles
-are enforced on the server. Money and stock changes run in one database transaction."""
+"""BMY business modules API.
+
+Access control has three layers, all enforced here on the server:
+  1. membership of the business (require_business_access)
+  2. the business plan (free / basic / premium) decides which features exist
+  3. the role's permission level per module (0 none, 1 view, 2 full), editable by owner/admin
+Money and stock changes run in one database transaction.
+"""
 import datetime
 import decimal
+import json
 import secrets
+from functools import wraps
 
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
+from itsdangerous import BadSignature, SignatureExpired
 from psycopg.rows import dict_row
 from werkzeug.security import check_password_hash, generate_password_hash
-from itsdangerous import BadSignature, SignatureExpired
 
 from auth import TOKEN_MAX_AGE, get_serializer
 from database import get_db_connection
+from extensions import limiter
 from permissions import require_business_access
 
 bp = Blueprint("modules", __name__)
-
-M = ["owner", "admin", "manager"]
-MS = M + ["staff"]
-HRR = ["owner", "admin", "hr"]
-HRM = HRR + ["manager"]
-ADM = ["owner", "admin"]
 URL = "/api/business/<int:business_id>"
+ADM = ["owner", "admin"]
+MODULES = ["Inventory", "Purchases", "Sales", "Finance", "HR & Payroll", "Reports", "Settings"]
+EDITABLE_ROLES = ("manager", "hr", "staff")
+_ALL2 = {m: 2 for m in MODULES}
+DEFAULT_LEVEL = {
+    "owner": dict(_ALL2),
+    "admin": dict(_ALL2),
+    "manager": {**_ALL2, "Settings": 0},
+    "hr": {"Inventory": 0, "Purchases": 0, "Sales": 0, "Finance": 0, "HR & Payroll": 2, "Reports": 1, "Settings": 0},
+    "staff": {"Inventory": 1, "Purchases": 0, "Sales": 2, "Finance": 0, "HR & Payroll": 0, "Reports": 0, "Settings": 0},
+}
+
+PLAN_RANK = {"free": 0, "basic": 1, "premium": 2}
+PLANS = tuple(PLAN_RANK)
+FEATURES = {  # feature -> lowest plan that includes it
+    "products": "free", "stock": "free", "sales": "free", "customers": "free", "expenses": "free", "reports_basic": "free",
+    "adjustments": "basic", "movements": "basic", "stocktake": "basic", "suppliers": "basic", "purchases": "basic",
+    "quotes": "basic", "invoices": "basic", "income": "basic", "finreports": "basic", "assets": "basic",
+    "reports_more": "basic", "roles": "basic",
+    "hr": "premium", "attendance": "premium", "leave": "premium", "payroll": "premium", "returns": "premium",
+    "statements": "premium", "audit": "premium", "reports_adv": "premium",
+}
+LIMITS = {"free": {"users": 2, "products": 30}, "basic": {"users": 5, "products": 500}, "premium": {"users": None, "products": None}}
 
 
 class Bad(Exception):
@@ -33,8 +58,10 @@ class Bad(Exception):
 def clean(v):
     if isinstance(v, decimal.Decimal):
         return float(v)
-    if isinstance(v, (datetime.datetime, datetime.date)):
+    if isinstance(v, datetime.datetime):
         return v.isoformat()[:10]
+    if isinstance(v, datetime.date):
+        return v.isoformat()
     if isinstance(v, list):
         return [clean(x) for x in v]
     if isinstance(v, dict):
@@ -60,6 +87,23 @@ def text(body, key, required=True, limit=150):
     return value[:limit] or None
 
 
+def as_int(value, label="value"):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise Bad(f"{label} is invalid.")
+
+
+def day(body, key, default=None):
+    raw = text(body, key, False, 10)
+    if not raw:
+        return default
+    try:
+        return datetime.date.fromisoformat(raw)
+    except ValueError:
+        raise Bad(f"{key} must be a date like 2026-12-31.")
+
+
 def run(fn):
     """Run fn(cur) in one transaction and return its JSON result."""
     try:
@@ -70,7 +114,6 @@ def run(fn):
     except Bad as e:
         return jsonify({"error": e.msg}), e.code
     except Exception:
-        from flask import current_app
         current_app.logger.exception("BMY module request failed")
         return jsonify({"error": "The request could not be completed."}), 500
 
@@ -85,97 +128,204 @@ def many(cur, sql, p=()):
     return cur.fetchall()
 
 
+def group_by(rows, key):
+    out = {}
+    for r in rows:
+        out.setdefault(r.pop(key), []).append(r)
+    return out
+
+
 def status_of(total, paid):
     return "paid" if paid >= total else ("partial" if paid > 0 else "pending")
 
 
-# ---------------------------------------------------------------- read everything
+# ------------------------------------------------------------------ plans and permissions
+def plan_of(cur, business_id):
+    row = one(cur, "SELECT COALESCE(subscription_status, 'free') AS p FROM businesses WHERE business_id = %s", (business_id,))
+    return row["p"] if row and row["p"] in PLAN_RANK else "free"
+
+
+def has(plan, feature):
+    return PLAN_RANK[plan] >= PLAN_RANK[FEATURES[feature]]
+
+
+def levels_for(cur, business_id, role):
+    if role == "super_admin":
+        return dict(_ALL2)
+    lv = dict(DEFAULT_LEVEL.get(role, {m: 0 for m in MODULES}))
+    if role not in ADM:
+        for r in many(cur, "SELECT module, level FROM role_permissions WHERE business_id = %s AND role = %s", (business_id, role)):
+            if r["module"] in lv:
+                lv[r["module"]] = r["level"]
+        lv["Settings"] = 0
+    return lv
+
+
+def check(module, feature, need):
+    """Return an error response if the plan or role does not allow this call."""
+    with get_db_connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            plan = plan_of(cur, g.current_business_id)
+            g.plan = plan
+            if feature and not has(plan, feature):
+                need_plan = FEATURES[feature]
+                return jsonify({"error": f"This feature is included in the {need_plan.title()} plan. Contact YefsaTech to upgrade.", "upgrade": need_plan}), 402
+            if module:
+                g.levels = levels_for(cur, g.current_business_id, g.current_role)
+                if g.levels.get(module, 0) < need:
+                    return jsonify({"error": "You do not have permission to do this."}), 403
+    return None
+
+
+def guard(module, feature=None, need=2, roles=None):
+    def deco(view):
+        @wraps(view)
+        def inner(*args, **kwargs):
+            err = check(module, feature, need)
+            return err if err else view(*args, **kwargs)
+        return require_business_access(roles)(inner)
+    return deco
+
+
+def within_limit(cur, what):
+    cap = LIMITS[g.plan][what]
+    if cap is None:
+        return
+    if what == "users":
+        n = one(cur, "SELECT COUNT(*) AS n FROM business_users WHERE business_id = %s", (g.current_business_id,))["n"]
+    else:
+        n = one(cur, "SELECT COUNT(*) AS n FROM products WHERE business_id = %s", (g.current_business_id,))["n"]
+    if n >= cap:
+        raise Bad(f"The {g.plan.title()} plan allows up to {cap} {what}. Contact YefsaTech to upgrade.", 402)
+
+
+@bp.after_request
+def audit_trail(resp):
+    """Record every successful change made inside a business (who, what, when)."""
+    try:
+        if request.method in ("POST", "PUT", "DELETE") and resp.status_code < 400 and request.path.startswith("/api/business/"):
+            business_id = getattr(g, "current_business_id", None)
+            if business_id:
+                body = request.get_json(silent=True) or {}
+                safe = {k: v for k, v in body.items() if "password" not in k.lower() and k != "logo"} if isinstance(body, dict) else {}
+                parts = request.path.split("/", 4)
+                with get_db_connection() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute("INSERT INTO audit_log (business_id, user_id, method, path, detail) VALUES (%s,%s,%s,%s,%s)",
+                                    (business_id, getattr(g, "current_user_id", None), request.method,
+                                     parts[4] if len(parts) > 4 else "", json.dumps(safe, default=str)[:500]))
+    except Exception:
+        current_app.logger.exception("Audit log write failed")
+    return resp
+
+
+# ------------------------------------------------------------------ read everything
 @bp.get(URL + "/data")
-@require_business_access()
+@guard(None, None)
 def data(business_id):
     b, role = g.current_business_id, g.current_role
-    full = role in ADM or role == "super_admin"
-    can_m = full or role == "manager"
-    can_hr = full or role == "hr"
 
     def load(cur):
-        d = {"role": role}
-        d["biz"] = one(cur, """SELECT COALESCE(s.business_name, b.business_name) AS name,
-            COALESCE(s.business_email, b.business_email) AS email, COALESCE(s.business_phone, b.business_phone) AS phone,
-            COALESCE(s.business_address, b.business_address) AS address, COALESCE(s.currency, b.currency, 'UGX') AS currency,
-            COALESCE(s.tax_rate, 0) AS tax FROM businesses b LEFT JOIN business_settings s ON s.business_id = b.business_id
-            WHERE b.business_id = %s""", (b,))
-        d["prod"] = many(cur, """SELECT product_id AS id, product_name AS name, COALESCE(sku,'') AS sku, purchase_price AS cost,
-            selling_price AS price, quantity_in_stock AS qty, reorder_level AS re FROM products WHERE business_id = %s ORDER BY product_name""", (b,))
-        d["cus"] = many(cur, "SELECT customer_id AS id, full_name AS name, COALESCE(phone,'') AS phone FROM customers WHERE business_id = %s ORDER BY full_name", (b,))
-        sales = many(cur, """SELECT s.sale_id AS id, s.customer_id AS cus, s.sale_date AS date, COALESCE(s.payment_method,'cash') AS method,
-            s.is_voided AS void, GREATEST(COALESCE((SELECT SUM(amount) FROM sale_payments p WHERE p.sale_id = s.sale_id),0),
-            CASE WHEN s.payment_status = 'paid' THEN s.total_amount ELSE 0 END) AS paid
-            FROM sales s WHERE s.business_id = %s ORDER BY s.sale_id""", (b,))
-        items = many(cur, """SELECT sale_id, product_id AS p, quantity AS q, unit_price AS price, COALESCE(unit_cost,0) AS cost
-            FROM sale_items WHERE business_id = %s""", (b,))
-        by = {}
-        for i in items:
-            by.setdefault(i.pop("sale_id"), []).append(i)
-        for s in sales:
-            s["items"] = by.get(s["id"], [])
-        d["sales"] = sales
-        quotes = many(cur, "SELECT quote_id AS id, customer_id AS cus, quote_date AS date, valid_days AS days, status FROM quotes WHERE business_id = %s ORDER BY quote_id", (b,))
-        qi = many(cur, "SELECT quote_id, product_id AS p, quantity AS q, unit_price AS price, COALESCE(unit_cost,0) AS cost FROM quote_items WHERE business_id = %s", (b,))
-        by = {}
-        for i in qi:
-            by.setdefault(i.pop("quote_id"), []).append(i)
-        for q in quotes:
-            q["items"] = by.get(q["id"], [])
-        d["quo"] = quotes
-        for k in ("sup", "pur", "spay", "exp", "adj", "emp", "att", "leave", "pay", "ppay", "users"):
+        plan = plan_of(cur, b)
+        lv = levels_for(cur, b, role)
+        on = lambda module, feature=None: lv.get(module, 0) >= 1 and (feature is None or has(plan, feature))
+        d = {"role": role, "plan": plan, "me": lv, "feat": [f for f in FEATURES if has(plan, f)], "limits": LIMITS[plan]}
+        d["biz"] = one(cur, """SELECT COALESCE(s.business_name, b.business_name) AS name, COALESCE(s.business_email, b.business_email) AS email,
+            COALESCE(s.business_phone, b.business_phone) AS phone, COALESCE(s.business_address, b.business_address) AS address,
+            COALESCE(s.currency, b.currency, 'UGX') AS currency, COALESCE(s.tax_rate, 0) AS tax, COALESCE(s.tax_number, '') AS tin,
+            COALESCE(s.payment_details, '') AS pay, COALESCE(s.receipt_footer, '') AS foot, COALESCE(s.logo_url, '') AS logo,
+            COALESCE(s.payroll_nssf_pct, 5) AS nssf, COALESCE(s.payroll_paye, 'uganda') AS paye
+            FROM businesses b LEFT JOIN business_settings s ON s.business_id = b.business_id WHERE b.business_id = %s""", (b,))
+        for k in ("prod", "cus", "sales", "quo", "ret", "sup", "pur", "spay", "exp", "adj", "ast", "emp", "att", "leave", "pay", "ppay", "users", "audit"):
             d[k] = []
-        if can_m:
-            d["sup"] = many(cur, "SELECT supplier_id AS id, supplier_name AS name, COALESCE(contact_person,'') AS contact, COALESCE(phone,'') AS phone FROM suppliers WHERE business_id = %s ORDER BY supplier_name", (b,))
-            pur = many(cur, """SELECT purchase_id AS id, supplier_id AS sup, purchase_date AS date, purchase_status AS status,
-                amount_paid AS paid FROM purchases WHERE business_id = %s ORDER BY purchase_id""", (b,))
-            pi = many(cur, "SELECT purchase_id, product_id AS p, quantity AS q, unit_cost AS cost FROM purchase_items WHERE business_id = %s", (b,))
-            by = {}
-            for i in pi:
-                by.setdefault(i.pop("purchase_id"), []).append(i)
+        d["usage"] = {"users": one(cur, "SELECT COUNT(*) AS n FROM business_users WHERE business_id = %s", (b,))["n"],
+                      "products": one(cur, "SELECT COUNT(*) AS n FROM products WHERE business_id = %s", (b,))["n"]}
+        if on("Inventory"):
+            d["prod"] = many(cur, """SELECT product_id AS id, product_name AS name, COALESCE(sku,'') AS sku, purchase_price AS cost,
+                selling_price AS price, quantity_in_stock AS qty, reorder_level AS re FROM products WHERE business_id = %s ORDER BY product_name""", (b,))
+            if has(plan, "adjustments"):
+                d["adj"] = many(cur, """SELECT product_id AS p, product_name AS pn, adjustment_type AS t, quantity_changed AS q, previous_quantity AS prev,
+                    new_quantity AS now, reason AS r, performed_by_name AS by, created_at AS date FROM stock_adjustments
+                    WHERE business_id = %s ORDER BY adjustment_id""", (b,))
+        if on("Sales"):
+            d["cus"] = many(cur, "SELECT customer_id AS id, full_name AS name, COALESCE(phone,'') AS phone, COALESCE(email,'') AS email, COALESCE(address,'') AS address FROM customers WHERE business_id = %s ORDER BY full_name", (b,))
+            sales = many(cur, """SELECT s.sale_id AS id, s.customer_id AS cus, s.sale_date AS date, COALESCE(s.payment_method,'cash') AS method, s.is_voided AS void,
+                GREATEST(COALESCE((SELECT SUM(amount) FROM sale_payments p WHERE p.sale_id = s.sale_id), 0),
+                CASE WHEN s.payment_status = 'paid' THEN s.total_amount ELSE 0 END) AS paid FROM sales s WHERE s.business_id = %s ORDER BY s.sale_id""", (b,))
+            items = group_by(many(cur, "SELECT sale_id, product_id AS p, quantity AS q, unit_price AS price, COALESCE(unit_cost,0) AS cost FROM sale_items WHERE business_id = %s", (b,)), "sale_id")
+            for s in sales:
+                s["items"] = items.get(s["id"], [])
+            d["sales"] = sales
+            if has(plan, "quotes"):
+                quotes = many(cur, "SELECT quote_id AS id, customer_id AS cus, quote_date AS date, valid_days AS days, status FROM quotes WHERE business_id = %s ORDER BY quote_id", (b,))
+                qi = group_by(many(cur, "SELECT quote_id, product_id AS p, quantity AS q, unit_price AS price, COALESCE(unit_cost,0) AS cost FROM quote_items WHERE business_id = %s", (b,)), "quote_id")
+                for q in quotes:
+                    q["items"] = qi.get(q["id"], [])
+                d["quo"] = quotes
+        if on("Sales") or on("Purchases"):
+            if has(plan, "returns"):
+                rets = many(cur, "SELECT return_id AS id, kind, ref_id AS ref, return_date AS date, amount AS amt, COALESCE(reason,'') AS reason FROM stock_returns WHERE business_id = %s ORDER BY return_id", (b,))
+                ri = group_by(many(cur, "SELECT return_id, product_id AS p, quantity AS q, unit_amount AS price, COALESCE(unit_cost,0) AS cost FROM stock_return_items WHERE business_id = %s", (b,)), "return_id")
+                for r in rets:
+                    r["items"] = ri.get(r["id"], [])
+                d["ret"] = rets
+        if on("Purchases", "suppliers"):
+            d["sup"] = many(cur, "SELECT supplier_id AS id, supplier_name AS name, COALESCE(contact_person,'') AS contact, COALESCE(phone,'') AS phone, COALESCE(email,'') AS email FROM suppliers WHERE business_id = %s ORDER BY supplier_name", (b,))
+        if on("Purchases", "purchases"):
+            pur = many(cur, "SELECT purchase_id AS id, supplier_id AS sup, purchase_date AS date, purchase_status AS status, amount_paid AS paid FROM purchases WHERE business_id = %s ORDER BY purchase_id", (b,))
+            pi = group_by(many(cur, "SELECT purchase_id, product_id AS p, quantity AS q, unit_cost AS cost FROM purchase_items WHERE business_id = %s", (b,)), "purchase_id")
             for p in pur:
-                p["items"] = by.get(p["id"], [])
+                p["items"] = pi.get(p["id"], [])
             d["pur"] = pur
             d["spay"] = many(cur, "SELECT purchase_id AS pur, amount AS amt, payment_date AS date, payment_method AS method FROM supplier_payments WHERE business_id = %s ORDER BY supplier_payment_id", (b,))
-            d["exp"] = many(cur, """SELECT expense_id AS id, expense_title AS title, COALESCE(category,'Other') AS cat, amount AS amt,
-                expense_date AS date, COALESCE(payment_method,'cash') AS method FROM expenses WHERE business_id = %s ORDER BY expense_date, expense_id""", (b,))
-            d["adj"] = many(cur, """SELECT product_id AS p, product_name AS pn, adjustment_type AS t, quantity_changed AS q, previous_quantity AS prev,
-                new_quantity AS now, reason AS r, performed_by_name AS by, created_at AS date FROM stock_adjustments WHERE business_id = %s ORDER BY adjustment_id""", (b,))
-        if can_m or can_hr:
-            d["emp"] = many(cur, f"""SELECT employee_id AS id, full_name AS name, COALESCE(job_title,'') AS title,
-                {'salary' if (full or can_hr) else '0 AS salary'}, COALESCE(employment_status,'active') AS status, COALESCE(phone,'') AS phone
-                FROM employees WHERE business_id = %s ORDER BY full_name""", (b,))
+        if on("Finance"):
+            d["exp"] = many(cur, """SELECT expense_id AS id, expense_title AS title, COALESCE(category,'Other') AS cat, amount AS amt, expense_date AS date,
+                COALESCE(payment_method,'cash') AS method FROM expenses WHERE business_id = %s ORDER BY expense_date, expense_id""", (b,))
+        if on("Finance", "assets"):
+            d["ast"] = many(cur, """SELECT asset_id AS id, COALESCE(asset_tag,'') AS tag, asset_name AS name, COALESCE(category,'') AS cat,
+                COALESCE(serial_number,'') AS serial, COALESCE(location,'') AS loc, assigned_to AS emp, purchase_date AS pdate, purchase_cost AS cost,
+                salvage_value AS salv, useful_life_years AS life, status, disposal_date AS ddate, disposal_value AS dval, COALESCE(notes,'') AS notes
+                FROM assets WHERE business_id = %s ORDER BY asset_id""", (b,))
+        if on("HR & Payroll", "hr") or on("Finance", "assets") or on("Sales"):
+            d["emp"] = many(cur, """SELECT employee_id AS id, full_name AS name, COALESCE(job_title,'') AS title, salary,
+                COALESCE(employment_status,'active') AS status, COALESCE(phone,'') AS phone FROM employees WHERE business_id = %s ORDER BY full_name""", (b,))
+            if lv.get("HR & Payroll", 0) < 1 or not has(plan, "hr"):
+                for e in d["emp"]:
+                    e["salary"] = 0
+        if on("HR & Payroll", "attendance"):
             d["att"] = many(cur, "SELECT employee_id AS emp, attendance_date AS date, status AS st FROM attendance WHERE business_id = %s AND attendance_date >= CURRENT_DATE - 90", (b,))
+        if on("HR & Payroll", "leave"):
             d["leave"] = many(cur, "SELECT leave_id AS id, employee_id AS emp, start_date AS \"from\", end_date AS \"to\", leave_type AS type, status FROM leave_requests WHERE business_id = %s ORDER BY leave_id", (b,))
-        if full or can_hr:
+        if on("HR & Payroll", "payroll"):
             d["pay"] = many(cur, """SELECT payroll_id AS id, employee_id AS emp, TO_CHAR(pay_period_start,'YYYY-MM') AS month, basic_salary AS basic,
                 allowances AS allow, deductions AS ded, amount_paid AS paid FROM payrolls WHERE business_id = %s ORDER BY payroll_id""", (b,))
             d["ppay"] = many(cur, "SELECT payroll_id AS pay, amount AS amt, payment_date AS date, payment_method AS method, COALESCE(reference_number,'') AS ref FROM payroll_payments WHERE business_id = %s ORDER BY payment_id", (b,))
-        if full:
-            d["users"] = many(cur, """SELECT u.user_id AS id, u.full_name AS name, u.email, bu.role, bu.membership_status AS status
+        if role in ADM or role == "super_admin":
+            d["users"] = many(cur, """SELECT u.user_id AS id, u.full_name AS name, u.email, bu.role, bu.membership_status AS status,
+                EXISTS (SELECT 1 FROM password_reset_requests r WHERE r.user_id = u.user_id AND r.resolved_at IS NULL) AS req
                 FROM business_users bu JOIN app_users u ON u.user_id = bu.user_id WHERE bu.business_id = %s ORDER BY u.full_name""", (b,))
+            d["perm"] = {r: levels_for(cur, b, r) for r in ("owner", "admin") + EDITABLE_ROLES}
+            if has(plan, "audit"):
+                d["audit"] = many(cur, """SELECT a.audit_id AS id, COALESCE(u.full_name,'-') AS who, a.method, a.path, COALESCE(a.detail,'') AS detail,
+                    TO_CHAR(a.created_at,'YYYY-MM-DD HH24:MI') AS at FROM audit_log a LEFT JOIN app_users u ON u.user_id = a.user_id
+                    WHERE a.business_id = %s ORDER BY a.audit_id DESC LIMIT 300""", (b,))
         return d
 
     return run(load)
 
 
-# ---------------------------------------------------------------- inventory
+# ------------------------------------------------------------------ inventory
 def product_values(body):
-    sku = text(body, "sku", False, 50)
-    return (text(body, "name"), sku, num(body, "cost", 0, False), num(body, "price", 0, False), int(num(body, "re", 0, False)))
+    return (text(body, "name"), text(body, "sku", False, 50), num(body, "cost", 0, False), num(body, "price", 0, False), int(num(body, "re", 0, False)))
 
 
 @bp.post(URL + "/products")
-@require_business_access(M)
+@guard("Inventory", "products")
 def product_create(business_id):
     body = request.get_json(silent=True) or {}
 
     def go(cur):
+        within_limit(cur, "products")
         name, sku, cost, price, re = product_values(body)
         if price <= 0:
             raise Bad("Selling price is required.")
@@ -188,7 +338,7 @@ def product_create(business_id):
 
 
 @bp.put(URL + "/products/<int:pid>")
-@require_business_access(M)
+@guard("Inventory", "products")
 def product_update(business_id, pid):
     body = request.get_json(silent=True) or {}
 
@@ -205,50 +355,138 @@ def product_update(business_id, pid):
     return run(go)
 
 
+@bp.delete(URL + "/products/<int:pid>")
+@guard("Inventory", "products")
+def product_delete(business_id, pid):
+    def go(cur):
+        b = g.current_business_id
+        for table in ("sale_items", "purchase_items", "quote_items", "stock_return_items", "stock_adjustments"):
+            if one(cur, f"SELECT 1 FROM {table} WHERE business_id = %s AND product_id = %s LIMIT 1", (b, pid)):
+                raise Bad("This product has history (sales, purchases or adjustments) and cannot be deleted. Set its stock to zero instead.")
+        cur.execute("DELETE FROM products WHERE business_id=%s AND product_id=%s", (b, pid))
+        if not cur.rowcount:
+            raise Bad("Product not found.", 404)
+    return run(go)
+
+
+def adjust_stock(cur, pid, kind, qty, reason):
+    b = g.current_business_id
+    p = one(cur, "SELECT product_name, quantity_in_stock FROM products WHERE business_id=%s AND product_id=%s FOR UPDATE", (b, pid))
+    if not p:
+        raise Bad("Product not found.", 404)
+    new = p["quantity_in_stock"] + (qty if kind == "increase" else -qty)
+    if new < 0:
+        raise Bad(f"Cannot reduce {p['product_name']} below zero.")
+    cur.execute("UPDATE products SET quantity_in_stock=%s WHERE business_id=%s AND product_id=%s", (new, b, pid))
+    who = one(cur, "SELECT full_name FROM app_users WHERE user_id=%s", (g.current_user_id,))["full_name"]
+    cur.execute("""INSERT INTO stock_adjustments (business_id, product_id, product_name, user_id, performed_by_name, adjustment_type,
+        quantity_changed, previous_quantity, new_quantity, reason) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (b, pid, p["product_name"], g.current_user_id, who, kind, qty, p["quantity_in_stock"], new, reason))
+
+
 @bp.post(URL + "/adjustments")
-@require_business_access(M)
+@guard("Inventory", "adjustments")
 def adjustment_create(business_id):
     body = request.get_json(silent=True) or {}
 
     def go(cur):
-        b = g.current_business_id
-        kind, qty, reason = text(body, "t"), int(num(body, "q")), text(body, "r")
+        kind = text(body, "t")
         if kind not in ("increase", "decrease"):
             raise Bad("Invalid adjustment type.")
-        p = one(cur, "SELECT product_name, quantity_in_stock FROM products WHERE business_id=%s AND product_id=%s FOR UPDATE", (b, int(body.get("p") or 0)))
-        if not p:
-            raise Bad("Product not found.", 404)
-        new = p["quantity_in_stock"] + (qty if kind == "increase" else -qty)
-        if new < 0:
-            raise Bad("Cannot reduce stock below zero.")
-        cur.execute("UPDATE products SET quantity_in_stock=%s WHERE business_id=%s AND product_id=%s", (new, b, int(body["p"])))
-        who = one(cur, "SELECT full_name FROM app_users WHERE user_id=%s", (g.current_user_id,))["full_name"]
-        cur.execute("""INSERT INTO stock_adjustments (business_id, product_id, product_name, user_id, performed_by_name, adjustment_type,
-            quantity_changed, previous_quantity, new_quantity, reason) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-                    (b, int(body["p"]), p["product_name"], g.current_user_id, who, kind, qty, p["quantity_in_stock"], new, reason))
+        adjust_stock(cur, as_int(body.get("p"), "product"), kind, int(num(body, "q")), text(body, "r"))
     return run(go)
 
 
-# ---------------------------------------------------------------- people: suppliers, customers
+@bp.post(URL + "/stocktake")
+@guard("Inventory", "stocktake")
+def stocktake(business_id):
+    counts = (request.get_json(silent=True) or {}).get("counts") or []
+
+    def go(cur):
+        changed = 0
+        for c in sorted(counts, key=lambda x: as_int(x.get("p"), "product")):
+            pid, counted = as_int(c.get("p"), "product"), as_int(c.get("counted"), "count")
+            if counted < 0:
+                raise Bad("Counts cannot be negative.")
+            cur_qty = one(cur, "SELECT quantity_in_stock AS q FROM products WHERE business_id=%s AND product_id=%s", (g.current_business_id, pid))
+            if not cur_qty:
+                raise Bad("Product not found.", 404)
+            diff = counted - cur_qty["q"]
+            if diff:
+                adjust_stock(cur, pid, "increase" if diff > 0 else "decrease", abs(diff), "Stock count")
+                changed += 1
+        return {"adjusted": changed}
+    return run(go)
+
+
+# ------------------------------------------------------------------ suppliers and customers
 @bp.post(URL + "/suppliers")
-@require_business_access(M)
+@guard("Purchases", "suppliers")
 def supplier_create(business_id):
     body = request.get_json(silent=True) or {}
-    return run(lambda cur: cur.execute("INSERT INTO suppliers (business_id, supplier_name, contact_person, phone) VALUES (%s,%s,%s,%s)",
-                                       (g.current_business_id, text(body, "name"), text(body, "contact", False), text(body, "phone", False, 20))))
+    return run(lambda cur: cur.execute("INSERT INTO suppliers (business_id, supplier_name, contact_person, phone, email) VALUES (%s,%s,%s,%s,%s)",
+                                       (g.current_business_id, text(body, "name"), text(body, "contact", False), text(body, "phone", False, 20), text(body, "email", False))))
+
+
+@bp.put(URL + "/suppliers/<int:sid>")
+@guard("Purchases", "suppliers")
+def supplier_update(business_id, sid):
+    body = request.get_json(silent=True) or {}
+
+    def go(cur):
+        cur.execute("UPDATE suppliers SET supplier_name=%s, contact_person=%s, phone=%s, email=%s WHERE business_id=%s AND supplier_id=%s",
+                    (text(body, "name"), text(body, "contact", False), text(body, "phone", False, 20), text(body, "email", False), g.current_business_id, sid))
+        if not cur.rowcount:
+            raise Bad("Supplier not found.", 404)
+    return run(go)
+
+
+@bp.delete(URL + "/suppliers/<int:sid>")
+@guard("Purchases", "suppliers")
+def supplier_delete(business_id, sid):
+    def go(cur):
+        if one(cur, "SELECT 1 FROM purchases WHERE business_id=%s AND supplier_id=%s LIMIT 1", (g.current_business_id, sid)):
+            raise Bad("This supplier has purchases and cannot be deleted.")
+        cur.execute("DELETE FROM suppliers WHERE business_id=%s AND supplier_id=%s", (g.current_business_id, sid))
+    return run(go)
 
 
 @bp.post(URL + "/customers")
-@require_business_access(MS)
+@guard("Sales", "customers")
 def customer_create(business_id):
     body = request.get_json(silent=True) or {}
-    return run(lambda cur: cur.execute("INSERT INTO customers (business_id, full_name, phone) VALUES (%s,%s,%s)",
-                                       (g.current_business_id, text(body, "name"), text(body, "phone", False, 20))))
+    return run(lambda cur: cur.execute("INSERT INTO customers (business_id, full_name, phone, email, address) VALUES (%s,%s,%s,%s,%s)",
+                                       (g.current_business_id, text(body, "name"), text(body, "phone", False, 20), text(body, "email", False), text(body, "address", False, 300))))
 
 
-# ---------------------------------------------------------------- purchases
+@bp.put(URL + "/customers/<int:cid>")
+@guard("Sales", "customers")
+def customer_update(business_id, cid):
+    body = request.get_json(silent=True) or {}
+
+    def go(cur):
+        cur.execute("UPDATE customers SET full_name=%s, phone=%s, email=%s, address=%s WHERE business_id=%s AND customer_id=%s",
+                    (text(body, "name"), text(body, "phone", False, 20), text(body, "email", False), text(body, "address", False, 300), g.current_business_id, cid))
+        if not cur.rowcount:
+            raise Bad("Customer not found.", 404)
+    return run(go)
+
+
+@bp.delete(URL + "/customers/<int:cid>")
+@guard("Sales", "customers")
+def customer_delete(business_id, cid):
+    def go(cur):
+        b = g.current_business_id
+        if one(cur, "SELECT 1 FROM sales WHERE business_id=%s AND customer_id=%s LIMIT 1", (b, cid)) or \
+                one(cur, "SELECT 1 FROM quotes WHERE business_id=%s AND customer_id=%s LIMIT 1", (b, cid)):
+            raise Bad("This customer has sales or quotes and cannot be deleted.")
+        cur.execute("DELETE FROM customers WHERE business_id=%s AND customer_id=%s", (b, cid))
+    return run(go)
+
+
+# ------------------------------------------------------------------ purchases
 @bp.post(URL + "/purchases")
-@require_business_access(M)
+@guard("Purchases", "purchases")
 def purchase_create(business_id):
     body = request.get_json(silent=True) or {}
 
@@ -257,12 +495,12 @@ def purchase_create(business_id):
         items = body.get("items") or []
         if not items:
             raise Bad("Add at least one item.")
-        if not one(cur, "SELECT 1 FROM suppliers WHERE business_id=%s AND supplier_id=%s", (b, int(body.get("sup") or 0))):
+        if not one(cur, "SELECT 1 FROM suppliers WHERE business_id=%s AND supplier_id=%s", (b, as_int(body.get("sup"), "supplier"))):
             raise Bad("Supplier not found.")
         lines, total = [], 0
         for i in items:
             qty, cost = int(num(i, "q")), num(i, "cost", 0, False)
-            prod = one(cur, "SELECT purchase_price FROM products WHERE business_id=%s AND product_id=%s", (b, int(i.get("p") or 0)))
+            prod = one(cur, "SELECT purchase_price FROM products WHERE business_id=%s AND product_id=%s", (b, as_int(i.get("p"), "product")))
             if not prod:
                 raise Bad("Product not found.")
             cost = cost or float(prod["purchase_price"])
@@ -283,21 +521,21 @@ def lock_purchase(cur, pid):
 
 
 @bp.post(URL + "/purchases/<int:pid>/receive")
-@require_business_access(M)
+@guard("Purchases", "purchases")
 def purchase_receive(business_id, pid):
     def go(cur):
         p = lock_purchase(cur, pid)
         if p["purchase_status"] != "pending":
             raise Bad("Only pending purchases can be received.")
-        for i in many(cur, "SELECT product_id, quantity, unit_cost FROM purchase_items WHERE purchase_id=%s AND business_id=%s", (pid, p["business_id"])):
-            cur.execute("""UPDATE products SET quantity_in_stock = quantity_in_stock + %s, purchase_price = %s
-                WHERE business_id=%s AND product_id=%s""", (i["quantity"], i["unit_cost"], p["business_id"], i["product_id"]))
+        for i in many(cur, "SELECT product_id, quantity, unit_cost FROM purchase_items WHERE purchase_id=%s AND business_id=%s ORDER BY product_id", (pid, p["business_id"])):
+            cur.execute("UPDATE products SET quantity_in_stock = quantity_in_stock + %s, purchase_price = %s WHERE business_id=%s AND product_id=%s",
+                        (i["quantity"], i["unit_cost"], p["business_id"], i["product_id"]))
         cur.execute("UPDATE purchases SET purchase_status='received' WHERE purchase_id=%s", (pid,))
     return run(go)
 
 
 @bp.post(URL + "/purchases/<int:pid>/cancel")
-@require_business_access(M)
+@guard("Purchases", "purchases")
 def purchase_cancel(business_id, pid):
     def go(cur):
         if lock_purchase(cur, pid)["purchase_status"] != "pending":
@@ -307,7 +545,7 @@ def purchase_cancel(business_id, pid):
 
 
 @bp.post(URL + "/purchases/<int:pid>/pay")
-@require_business_access(M)
+@guard("Purchases", "purchases")
 def purchase_pay(business_id, pid):
     body = request.get_json(silent=True) or {}
 
@@ -316,26 +554,37 @@ def purchase_pay(business_id, pid):
         amt = num(body, "amt")
         if p["purchase_status"] == "cancelled":
             raise Bad("This purchase is cancelled.")
-        due = p["total_amount"] - p["amount_paid"]
-        if amt > due:
+        returned = one(cur, "SELECT COALESCE(SUM(amount),0) AS t FROM stock_returns WHERE business_id=%s AND kind='purchase' AND ref_id=%s", (p["business_id"], pid))["t"]
+        due = p["total_amount"] - returned - p["amount_paid"]
+        if decimal.Decimal(str(amt)) > due:
             raise Bad(f"Amount exceeds the balance of {due}.")
         cur.execute("INSERT INTO supplier_payments (purchase_id, business_id, amount, payment_method) VALUES (%s,%s,%s,%s)",
                     (pid, p["business_id"], amt, text(body, "method", False, 50) or "cash"))
         paid = p["amount_paid"] + decimal.Decimal(str(amt))
-        cur.execute("UPDATE purchases SET amount_paid=%s, payment_status=%s WHERE purchase_id=%s", (paid, status_of(p["total_amount"], paid), pid))
+        cur.execute("UPDATE purchases SET amount_paid=%s, payment_status=%s WHERE purchase_id=%s", (paid, status_of(p["total_amount"] - returned, paid), pid))
     return run(go)
 
 
-# ---------------------------------------------------------------- sales and quotes
+# ------------------------------------------------------------------ sales, quotes, returns
+def walk_in(cur):
+    b = g.current_business_id
+    row = one(cur, "SELECT customer_id FROM customers WHERE business_id=%s AND full_name='Walk-in Customer' ORDER BY customer_id LIMIT 1", (b,))
+    if row:
+        return row["customer_id"]
+    return one(cur, "INSERT INTO customers (business_id, full_name) VALUES (%s,'Walk-in Customer') RETURNING customer_id", (b,))["customer_id"]
+
+
 def make_sale(cur, customer, items, method):
     b = g.current_business_id
     if not items:
         raise Bad("Add at least one item.")
-    if not one(cur, "SELECT 1 FROM customers WHERE business_id=%s AND customer_id=%s", (b, customer)):
+    if not customer:
+        customer = walk_in(cur)
+    elif not one(cur, "SELECT 1 FROM customers WHERE business_id=%s AND customer_id=%s", (b, customer)):
         raise Bad("Customer not found.")
     need = {}
     for i in items:
-        need[int(i["p"])] = need.get(int(i["p"]), 0) + int(num(i, "q"))
+        need[as_int(i.get("p"), "product")] = need.get(int(i["p"]), 0) + int(num(i, "q"))
     prods = {}
     for pid in sorted(need):  # fixed order avoids deadlocks
         p = one(cur, "SELECT product_name, selling_price, purchase_price, quantity_in_stock FROM products WHERE business_id=%s AND product_id=%s FOR UPDATE", (b, pid))
@@ -349,11 +598,10 @@ def make_sale(cur, customer, items, method):
     paid_now = method != "credit"
     sid = one(cur, """INSERT INTO sales (business_id, customer_id, employee_id, total_amount, payment_method, payment_status)
         VALUES (%s,%s,%s,%s,%s,%s) RETURNING sale_id""", (b, customer, emp["employee_id"] if emp else None, total, method, "paid" if paid_now else "pending"))["sale_id"]
-    for i in items:
-        p = prods[int(i["p"])]
-        cur.execute("INSERT INTO sale_items (sale_id, product_id, quantity, unit_price, business_id, unit_cost) VALUES (%s,%s,%s,%s,%s,%s)",
-                    (sid, int(i["p"]), int(i["q"]), p["selling_price"], b, p["purchase_price"]))
     for pid, q in need.items():
+        p = prods[pid]
+        cur.execute("INSERT INTO sale_items (sale_id, product_id, quantity, unit_price, business_id, unit_cost) VALUES (%s,%s,%s,%s,%s,%s)",
+                    (sid, pid, q, p["selling_price"], b, p["purchase_price"]))
         cur.execute("UPDATE products SET quantity_in_stock = quantity_in_stock - %s WHERE business_id=%s AND product_id=%s", (q, b, pid))
     if paid_now:
         cur.execute("INSERT INTO sale_payments (sale_id, business_id, amount, payment_method) VALUES (%s,%s,%s,%s)", (sid, b, total, method))
@@ -361,7 +609,7 @@ def make_sale(cur, customer, items, method):
 
 
 @bp.post(URL + "/sales")
-@require_business_access(MS)
+@guard("Sales", "sales")
 def sale_create(business_id):
     body = request.get_json(silent=True) or {}
     method = text(body, "method", False, 30) or "cash"
@@ -376,7 +624,7 @@ def lock_sale(cur, sid):
 
 
 @bp.post(URL + "/sales/<int:sid>/void")
-@require_business_access(M)
+@guard("Sales", "sales")
 def sale_void(business_id, sid):
     body = request.get_json(silent=True) or {}
 
@@ -384,6 +632,8 @@ def sale_void(business_id, sid):
         s = lock_sale(cur, sid)
         if s["is_voided"]:
             raise Bad("This sale is already voided.")
+        if one(cur, "SELECT 1 FROM stock_returns WHERE business_id=%s AND kind='sale' AND ref_id=%s LIMIT 1", (s["business_id"], sid)):
+            raise Bad("This sale already has returns, so it cannot be voided.")
         for i in many(cur, "SELECT product_id, quantity FROM sale_items WHERE sale_id=%s AND business_id=%s ORDER BY product_id", (sid, s["business_id"])):
             cur.execute("UPDATE products SET quantity_in_stock = quantity_in_stock + %s WHERE business_id=%s AND product_id=%s", (i["quantity"], s["business_id"], i["product_id"]))
         cur.execute("UPDATE sales SET is_voided=TRUE, voided_at=CURRENT_TIMESTAMP, void_reason=%s WHERE sale_id=%s", (text(body, "reason", False, 300) or "Voided", sid))
@@ -391,7 +641,7 @@ def sale_void(business_id, sid):
 
 
 @bp.post(URL + "/sales/<int:sid>/pay")
-@require_business_access(MS)
+@guard("Sales", "sales")
 def sale_pay(business_id, sid):
     body = request.get_json(silent=True) or {}
 
@@ -402,17 +652,19 @@ def sale_pay(business_id, sid):
         amt = num(body, "amt")
         paid = one(cur, "SELECT COALESCE(SUM(amount),0) AS t FROM sale_payments WHERE sale_id=%s", (sid,))["t"]
         paid = max(paid, s["total_amount"] if s["payment_status"] == "paid" else 0)
-        if amt > s["total_amount"] - paid:
-            raise Bad(f"Amount exceeds the balance of {s['total_amount'] - paid}.")
+        returned = one(cur, "SELECT COALESCE(SUM(amount),0) AS t FROM stock_returns WHERE business_id=%s AND kind='sale' AND ref_id=%s", (s["business_id"], sid))["t"]
+        due = s["total_amount"] - returned - paid
+        if decimal.Decimal(str(amt)) > due:
+            raise Bad(f"Amount exceeds the balance of {due}.")
         cur.execute("INSERT INTO sale_payments (sale_id, business_id, amount, payment_method) VALUES (%s,%s,%s,%s)",
                     (sid, s["business_id"], amt, text(body, "method", False, 50) or "cash"))
         new = paid + decimal.Decimal(str(amt))
-        cur.execute("UPDATE sales SET payment_status=%s WHERE sale_id=%s", ("paid" if new >= s["total_amount"] else "partial", sid))
+        cur.execute("UPDATE sales SET payment_status=%s WHERE sale_id=%s", ("paid" if new >= s["total_amount"] - returned else "partial", sid))
     return run(go)
 
 
 @bp.post(URL + "/quotes")
-@require_business_access(MS)
+@guard("Sales", "quotes")
 def quote_create(business_id):
     body = request.get_json(silent=True) or {}
 
@@ -421,10 +673,10 @@ def quote_create(business_id):
         items = body.get("items") or []
         if not items:
             raise Bad("Add at least one item.")
-        qid = one(cur, "INSERT INTO quotes (business_id, customer_id, valid_days) VALUES (%s,%s,%s) RETURNING quote_id",
-                  (b, int(body.get("cus") or 0), int(body.get("days") or 14)))["quote_id"]
+        cus = int(body.get("cus") or 0) or walk_in(cur)
+        qid = one(cur, "INSERT INTO quotes (business_id, customer_id, valid_days) VALUES (%s,%s,%s) RETURNING quote_id", (b, cus, int(body.get("days") or 14)))["quote_id"]
         for i in items:
-            p = one(cur, "SELECT selling_price, purchase_price FROM products WHERE business_id=%s AND product_id=%s", (b, int(i.get("p") or 0)))
+            p = one(cur, "SELECT selling_price, purchase_price FROM products WHERE business_id=%s AND product_id=%s", (b, as_int(i.get("p"), "product")))
             if not p:
                 raise Bad("Product not found.")
             cur.execute("INSERT INTO quote_items (quote_id, business_id, product_id, quantity, unit_price, unit_cost) VALUES (%s,%s,%s,%s,%s,%s)",
@@ -433,7 +685,7 @@ def quote_create(business_id):
 
 
 @bp.post(URL + "/quotes/<int:qid>/convert")
-@require_business_access(MS)
+@guard("Sales", "quotes")
 def quote_convert(business_id, qid):
     def go(cur):
         q = one(cur, "SELECT * FROM quotes WHERE business_id=%s AND quote_id=%s FOR UPDATE", (g.current_business_id, qid))
@@ -447,7 +699,7 @@ def quote_convert(business_id, qid):
 
 
 @bp.post(URL + "/quotes/<int:qid>/status")
-@require_business_access(MS)
+@guard("Sales", "quotes")
 def quote_status(business_id, qid):
     st = (request.get_json(silent=True) or {}).get("status")
 
@@ -458,26 +710,175 @@ def quote_status(business_id, qid):
     return run(go)
 
 
-# ---------------------------------------------------------------- finance
-@bp.post(URL + "/expenses")
-@require_business_access(M)
-def expense_create(business_id):
+@bp.post(URL + "/returns")
+@guard("Sales", "returns")
+def return_create(business_id):
     body = request.get_json(silent=True) or {}
 
     def go(cur):
-        cur.execute("""INSERT INTO expenses (business_id, expense_title, category, amount, payment_method, expense_date)
-            VALUES (%s,%s,%s,%s,%s,%s)""", (g.current_business_id, text(body, "title"), text(body, "cat", False, 100) or "Other", num(body, "amt"),
-                                          text(body, "method", False, 30) or "cash", text(body, "date", False, 10) or datetime.date.today().isoformat()))
+        b = g.current_business_id
+        kind, ref = text(body, "kind"), as_int(body.get("ref"), "reference")
+        items = body.get("items") or []
+        if kind not in ("sale", "purchase") or not items:
+            raise Bad("Choose the items to return.")
+        if kind == "sale":
+            head = one(cur, "SELECT is_voided FROM sales WHERE business_id=%s AND sale_id=%s FOR UPDATE", (b, ref))
+            if not head or head["is_voided"]:
+                raise Bad("Sale not found or already voided.")
+            src, qcol, ccol = "sale_items", "unit_price", "sale_id"
+        else:
+            head = one(cur, "SELECT purchase_status FROM purchases WHERE business_id=%s AND purchase_id=%s FOR UPDATE", (b, ref))
+            if not head or head["purchase_status"] != "received":
+                raise Bad("Only received purchases can be returned.")
+            src, qcol, ccol = "purchase_items", "unit_cost", "purchase_id"
+        lines, total = [], decimal.Decimal(0)
+        for i in sorted(items, key=lambda x: as_int(x.get("p"), "product")):
+            pid, qty = int(i["p"]), int(num(i, "q"))
+            row = one(cur, f"SELECT COALESCE(SUM(quantity),0) AS q, MAX({qcol}) AS price FROM {src} WHERE business_id=%s AND {ccol}=%s AND product_id=%s", (b, ref, pid))
+            if not row or row["q"] <= 0:
+                raise Bad("An item is not part of that document.")
+            done = one(cur, """SELECT COALESCE(SUM(ri.quantity),0) AS q FROM stock_return_items ri JOIN stock_returns r ON r.return_id = ri.return_id
+                WHERE r.business_id=%s AND r.kind=%s AND r.ref_id=%s AND ri.product_id=%s""", (b, kind, ref, pid))["q"]
+            if qty > row["q"] - done:
+                raise Bad(f"Only {row['q'] - done} left to return for one of the items.")
+            cost = one(cur, "SELECT purchase_price FROM products WHERE business_id=%s AND product_id=%s FOR UPDATE", (b, pid))
+            if kind == "purchase":
+                stock = one(cur, "SELECT quantity_in_stock AS q FROM products WHERE business_id=%s AND product_id=%s", (b, pid))["q"]
+                if qty > stock:
+                    raise Bad("Not enough stock on hand to send that quantity back.")
+            lines.append((pid, qty, row["price"], cost["purchase_price"]))
+            total += qty * row["price"]
+        rid = one(cur, "INSERT INTO stock_returns (business_id, kind, ref_id, amount, reason, created_by) VALUES (%s,%s,%s,%s,%s,%s) RETURNING return_id",
+                  (b, kind, ref, total, text(body, "reason", False, 300), g.current_user_id))["return_id"]
+        for pid, qty, price, cost in lines:
+            cur.execute("INSERT INTO stock_return_items (return_id, business_id, product_id, quantity, unit_amount, unit_cost) VALUES (%s,%s,%s,%s,%s,%s)", (rid, b, pid, qty, price, cost))
+            cur.execute("UPDATE products SET quantity_in_stock = quantity_in_stock + %s WHERE business_id=%s AND product_id=%s", (qty if kind == "sale" else -qty, b, pid))
     return run(go)
 
 
-# ---------------------------------------------------------------- HR and payroll
+# ------------------------------------------------------------------ finance and assets
+def expense_values(body):
+    return (text(body, "title"), text(body, "cat", False, 100) or "Other", num(body, "amt"), text(body, "method", False, 30) or "cash", day(body, "date", datetime.date.today()))
+
+
+@bp.post(URL + "/expenses")
+@guard("Finance", "expenses")
+def expense_create(business_id):
+    body = request.get_json(silent=True) or {}
+    return run(lambda cur: cur.execute("INSERT INTO expenses (business_id, expense_title, category, amount, payment_method, expense_date) VALUES (%s,%s,%s,%s,%s,%s)",
+                                       (g.current_business_id, *expense_values(body))))
+
+
+@bp.put(URL + "/expenses/<int:eid>")
+@guard("Finance", "expenses")
+def expense_update(business_id, eid):
+    body = request.get_json(silent=True) or {}
+
+    def go(cur):
+        cur.execute("UPDATE expenses SET expense_title=%s, category=%s, amount=%s, payment_method=%s, expense_date=%s WHERE business_id=%s AND expense_id=%s",
+                    (*expense_values(body), g.current_business_id, eid))
+        if not cur.rowcount:
+            raise Bad("Expense not found.", 404)
+    return run(go)
+
+
+@bp.delete(URL + "/expenses/<int:eid>")
+@guard("Finance", "expenses")
+def expense_delete(business_id, eid):
+    return run(lambda cur: cur.execute("DELETE FROM expenses WHERE business_id=%s AND expense_id=%s", (g.current_business_id, eid)))
+
+
+def asset_values(cur, body):
+    emp = int(body.get("emp") or 0) or None
+    if emp and not one(cur, "SELECT 1 FROM employees WHERE business_id=%s AND employee_id=%s", (g.current_business_id, emp)):
+        raise Bad("Employee not found.")
+    status = text(body, "status", False, 20) or "active"
+    if status not in ("active", "under_repair", "disposed"):
+        raise Bad("Invalid asset status.")
+    life = num(body, "life", 0, False) or 5
+    cost, salv = num(body, "cost", 0, False), num(body, "salv", 0, False)
+    if salv > cost:
+        raise Bad("Salvage value cannot be more than the cost.")
+    return (text(body, "name"), text(body, "cat", False, 100), text(body, "serial", False, 100), text(body, "loc", False), emp,
+            day(body, "pdate", datetime.date.today()), cost, salv, life, status, day(body, "ddate"),
+            num(body, "dval", 0, False) if body.get("dval") not in (None, "") else None, text(body, "notes", False, 500))
+
+
+@bp.post(URL + "/assets")
+@guard("Finance", "assets")
+def asset_create(business_id):
+    body = request.get_json(silent=True) or {}
+
+    def go(cur):
+        v = asset_values(cur, body)
+        aid = one(cur, """INSERT INTO assets (business_id, asset_name, category, serial_number, location, assigned_to, purchase_date, purchase_cost,
+            salvage_value, useful_life_years, status, disposal_date, disposal_value, notes) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            RETURNING asset_id""", (g.current_business_id, *v))["asset_id"]
+        cur.execute("UPDATE assets SET asset_tag=%s WHERE asset_id=%s", (f"AST-{aid:04d}", aid))
+    return run(go)
+
+
+@bp.put(URL + "/assets/<int:aid>")
+@guard("Finance", "assets")
+def asset_update(business_id, aid):
+    body = request.get_json(silent=True) or {}
+
+    def go(cur):
+        v = asset_values(cur, body)
+        cur.execute("""UPDATE assets SET asset_name=%s, category=%s, serial_number=%s, location=%s, assigned_to=%s, purchase_date=%s, purchase_cost=%s,
+            salvage_value=%s, useful_life_years=%s, status=%s, disposal_date=%s, disposal_value=%s, notes=%s WHERE business_id=%s AND asset_id=%s""",
+                    (*v, g.current_business_id, aid))
+        if not cur.rowcount:
+            raise Bad("Asset not found.", 404)
+    return run(go)
+
+
+@bp.delete(URL + "/assets/<int:aid>")
+@guard("Finance", "assets")
+def asset_delete(business_id, aid):
+    return run(lambda cur: cur.execute("DELETE FROM assets WHERE business_id=%s AND asset_id=%s", (g.current_business_id, aid)))
+
+
+# ------------------------------------------------------------------ HR and payroll
+def employee_values(body):
+    status = text(body, "status", False, 20) or "active"
+    if status not in ("active", "inactive"):
+        raise Bad("Status must be active or inactive.")
+    return (text(body, "name"), text(body, "title", False, 100), text(body, "phone", False, 20), num(body, "salary", 0, False), status)
+
+
 @bp.post(URL + "/employees")
-@require_business_access(HRR)
+@guard("HR & Payroll", "hr")
 def employee_create(business_id):
     body = request.get_json(silent=True) or {}
-    return run(lambda cur: cur.execute("INSERT INTO employees (business_id, full_name, job_title, phone, salary) VALUES (%s,%s,%s,%s,%s)",
-                                       (g.current_business_id, text(body, "name"), text(body, "title", False, 100), text(body, "phone", False, 20), num(body, "salary", 0, False))))
+    return run(lambda cur: cur.execute("INSERT INTO employees (business_id, full_name, job_title, phone, salary, employment_status) VALUES (%s,%s,%s,%s,%s,%s)",
+                                       (g.current_business_id, *employee_values(body))))
+
+
+@bp.put(URL + "/employees/<int:eid>")
+@guard("HR & Payroll", "hr")
+def employee_update(business_id, eid):
+    body = request.get_json(silent=True) or {}
+
+    def go(cur):
+        cur.execute("UPDATE employees SET full_name=%s, job_title=%s, phone=%s, salary=%s, employment_status=%s WHERE business_id=%s AND employee_id=%s",
+                    (*employee_values(body), g.current_business_id, eid))
+        if not cur.rowcount:
+            raise Bad("Employee not found.", 404)
+    return run(go)
+
+
+@bp.delete(URL + "/employees/<int:eid>")
+@guard("HR & Payroll", "hr")
+def employee_delete(business_id, eid):
+    def go(cur):
+        b = g.current_business_id
+        for table, col in (("payrolls", "employee_id"), ("attendance", "employee_id"), ("leave_requests", "employee_id"),
+                           ("sales", "employee_id"), ("expenses", "recorded_by"), ("assets", "assigned_to")):
+            if one(cur, f"SELECT 1 FROM {table} WHERE business_id=%s AND {col}=%s LIMIT 1", (b, eid)):
+                raise Bad("This employee has records. Mark them inactive instead of deleting.")
+        cur.execute("DELETE FROM employees WHERE business_id=%s AND employee_id=%s", (b, eid))
+    return run(go)
 
 
 def has_employee(cur, emp):
@@ -486,12 +887,12 @@ def has_employee(cur, emp):
 
 
 @bp.post(URL + "/attendance")
-@require_business_access(HRM)
+@guard("HR & Payroll", "attendance")
 def attendance_mark(business_id):
     body = request.get_json(silent=True) or {}
 
     def go(cur):
-        emp, st = int(body.get("emp") or 0), body.get("st")
+        emp, st = as_int(body.get("emp"), "employee"), body.get("st")
         if st not in ("present", "late", "absent"):
             raise Bad("Invalid status.")
         has_employee(cur, emp)
@@ -501,22 +902,23 @@ def attendance_mark(business_id):
 
 
 @bp.post(URL + "/leave")
-@require_business_access(HRM)
+@guard("HR & Payroll", "leave")
 def leave_create(business_id):
     body = request.get_json(silent=True) or {}
 
     def go(cur):
-        emp = int(body.get("emp") or 0)
+        emp = as_int(body.get("emp"), "employee")
         has_employee(cur, emp)
-        if text(body, "to", True, 10) < text(body, "from", True, 10):
-            raise Bad("End date is before start date.")
+        start, end = day(body, "from"), day(body, "to")
+        if not start or not end or end < start:
+            raise Bad("Check the start and end dates.")
         cur.execute("INSERT INTO leave_requests (business_id, employee_id, leave_type, start_date, end_date) VALUES (%s,%s,%s,%s,%s)",
-                    (g.current_business_id, emp, text(body, "type", True, 30), body["from"], body["to"]))
+                    (g.current_business_id, emp, text(body, "type", True, 30), start, end))
     return run(go)
 
 
 @bp.post(URL + "/leave/<int:lid>/status")
-@require_business_access(HRR)
+@guard("HR & Payroll", "leave")
 def leave_status(business_id, lid):
     st = (request.get_json(silent=True) or {}).get("status")
 
@@ -527,8 +929,28 @@ def leave_status(business_id, lid):
     return run(go)
 
 
+def paye_uganda(gross):
+    """Monthly PAYE on gross pay using the Uganda resident bands. Verify current rates with URA."""
+    gross = float(gross)
+    if gross <= 235000:
+        return 0.0
+    if gross <= 335000:
+        return 0.10 * (gross - 235000)
+    if gross <= 410000:
+        return 10000 + 0.20 * (gross - 335000)
+    if gross <= 10000000:
+        return 25000 + 0.30 * (gross - 410000)
+    return 25000 + 0.30 * (10000000 - 410000) + 0.40 * (gross - 10000000)
+
+
+def statutory_deductions(gross, nssf_pct, paye_mode):
+    nssf = round(float(gross) * float(nssf_pct) / 100, 2)
+    paye = round(paye_uganda(gross), 2) if paye_mode == "uganda" else 0.0
+    return round(nssf + paye, 2)
+
+
 @bp.post(URL + "/payroll/generate")
-@require_business_access(HRR)
+@guard("HR & Payroll", "payroll")
 def payroll_generate(business_id):
     month = text(request.get_json(silent=True) or {}, "month", False, 7) or datetime.date.today().strftime("%Y-%m")
 
@@ -538,16 +960,39 @@ def payroll_generate(business_id):
         except ValueError:
             raise Bad("Month must look like 2026-12.")
         end = (start.replace(day=28) + datetime.timedelta(days=4)).replace(day=1) - datetime.timedelta(days=1)
-        cur.execute("""INSERT INTO payrolls (employee_id, business_id, pay_period_start, pay_period_end, basic_salary, allowances, deductions, net_salary)
-            SELECT employee_id, business_id, %s, %s, salary, 0, ROUND(salary * 0.05, 2), salary - ROUND(salary * 0.05, 2)
-            FROM employees WHERE business_id = %s AND COALESCE(employment_status,'active') = 'active'
-            ON CONFLICT (business_id, employee_id, pay_period_start, pay_period_end) DO NOTHING""", (start, end, g.current_business_id))
-        return {"generated": cur.rowcount}
+        b = g.current_business_id
+        cfg = one(cur, "SELECT COALESCE(payroll_nssf_pct,5) AS n, COALESCE(payroll_paye,'uganda') AS p FROM business_settings WHERE business_id=%s", (b,)) or {"n": 5, "p": "uganda"}
+        made = 0
+        for e in many(cur, "SELECT employee_id, salary FROM employees WHERE business_id=%s AND COALESCE(employment_status,'active')='active' ORDER BY employee_id", (b,)):
+            ded = statutory_deductions(e["salary"], cfg["n"], cfg["p"])
+            net = max(0, float(e["salary"]) - ded)
+            cur.execute("""INSERT INTO payrolls (employee_id, business_id, pay_period_start, pay_period_end, basic_salary, allowances, deductions, net_salary)
+                VALUES (%s,%s,%s,%s,%s,0,%s,%s) ON CONFLICT (business_id, employee_id, pay_period_start, pay_period_end) DO NOTHING""",
+                        (e["employee_id"], b, start, end, e["salary"], ded, net))
+            made += cur.rowcount
+        return {"generated": made}
+    return run(go)
+
+
+@bp.put(URL + "/payroll/<int:pid>")
+@guard("HR & Payroll", "payroll")
+def payroll_edit(business_id, pid):
+    body = request.get_json(silent=True) or {}
+
+    def go(cur):
+        p = one(cur, "SELECT * FROM payrolls WHERE business_id=%s AND payroll_id=%s FOR UPDATE", (g.current_business_id, pid))
+        if not p:
+            raise Bad("Payslip not found.", 404)
+        if p["amount_paid"] > 0:
+            raise Bad("This payslip already has payments and can no longer be edited.")
+        allow, ded = num(body, "allow", 0, False), num(body, "ded", 0, False)
+        net = max(0, float(p["basic_salary"]) + allow - ded)
+        cur.execute("UPDATE payrolls SET allowances=%s, deductions=%s, net_salary=%s WHERE payroll_id=%s", (allow, ded, net, pid))
     return run(go)
 
 
 @bp.post(URL + "/payroll/<int:pid>/pay")
-@require_business_access(HRR)
+@guard("HR & Payroll", "payroll")
 def payroll_pay(business_id, pid):
     body = request.get_json(silent=True) or {}
 
@@ -558,7 +1003,7 @@ def payroll_pay(business_id, pid):
             raise Bad("Payslip not found.", 404)
         amt = num(body, "amt")
         due = p["net_salary"] - p["amount_paid"]
-        if amt > due:
+        if decimal.Decimal(str(amt)) > due:
             raise Bad(f"Amount exceeds the balance of {due}.")
         cur.execute("INSERT INTO payroll_payments (payroll_id, business_id, amount, payment_method, reference_number) VALUES (%s,%s,%s,%s,%s)",
                     (pid, b, amt, text(body, "method", False, 50) or "bank", text(body, "ref", False, 100)))
@@ -568,35 +1013,45 @@ def payroll_pay(business_id, pid):
     return run(go)
 
 
-# ---------------------------------------------------------------- settings and users
+# ------------------------------------------------------------------ settings, users, permissions
 @bp.put(URL + "/settings")
-@require_business_access(ADM)
+@guard("Settings", None, 2, ADM)
 def settings_update(business_id):
     body = request.get_json(silent=True) or {}
 
     def go(cur):
         b = g.current_business_id
-        vals = (text(body, "name"), text(body, "email", False), text(body, "phone", False, 30), text(body, "address", False, 500),
-                text(body, "currency", False, 10) or "UGX")
-        tax = num(body, "tax", 0, False)
-        if tax > 100:
-            raise Bad("Tax rate must be between 0 and 100.")
-        cur.execute("""INSERT INTO business_settings (business_id, business_name, business_email, business_phone, business_address, currency, tax_rate)
-            VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (business_id) DO UPDATE SET business_name=EXCLUDED.business_name,
-            business_email=EXCLUDED.business_email, business_phone=EXCLUDED.business_phone, business_address=EXCLUDED.business_address,
-            currency=EXCLUDED.currency, tax_rate=EXCLUDED.tax_rate, updated_at=CURRENT_TIMESTAMP""", (b, *vals, tax))
-        cur.execute("""UPDATE businesses SET business_name=%s, business_email=%s, business_phone=%s, business_address=%s, currency=%s
-            WHERE business_id=%s""", (*vals, b))
+        vals = (text(body, "name"), text(body, "email", False), text(body, "phone", False, 30), text(body, "address", False, 500), text(body, "currency", False, 10) or "UGX")
+        tax, nssf = num(body, "tax", 0, False), num(body, "nssf", 0, False)
+        paye = text(body, "paye", False, 10) or "uganda"
+        if tax > 100 or nssf > 100:
+            raise Bad("Percentages must be between 0 and 100.")
+        if paye not in ("uganda", "none"):
+            raise Bad("PAYE mode must be uganda or none.")
+        cur.execute("""INSERT INTO business_settings (business_id, business_name, business_email, business_phone, business_address, currency, tax_rate,
+            tax_number, payment_details, receipt_footer, payroll_nssf_pct, payroll_paye) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            ON CONFLICT (business_id) DO UPDATE SET business_name=EXCLUDED.business_name, business_email=EXCLUDED.business_email,
+            business_phone=EXCLUDED.business_phone, business_address=EXCLUDED.business_address, currency=EXCLUDED.currency, tax_rate=EXCLUDED.tax_rate,
+            tax_number=EXCLUDED.tax_number, payment_details=EXCLUDED.payment_details, receipt_footer=EXCLUDED.receipt_footer,
+            payroll_nssf_pct=EXCLUDED.payroll_nssf_pct, payroll_paye=EXCLUDED.payroll_paye, updated_at=CURRENT_TIMESTAMP""",
+                    (b, *vals, tax, text(body, "tin", False, 50), text(body, "pay", False, 500), text(body, "foot", False, 300), nssf, paye))
+        cur.execute("UPDATE businesses SET business_name=%s, business_email=%s, business_phone=%s, business_address=%s, currency=%s WHERE business_id=%s", (*vals, b))
+        if "logo" in body:
+            logo = str(body.get("logo") or "")
+            if logo and (not logo.startswith("data:image/") or len(logo) > 400000):
+                raise Bad("Logo must be a small image (under about 300 KB).")
+            cur.execute("UPDATE business_settings SET logo_url=%s WHERE business_id=%s", (logo or None, b))
     return run(go)
 
 
 @bp.post(URL + "/users")
-@require_business_access(ADM)
+@guard("Settings", None, 2, ADM)
 def user_create(business_id):
     body = request.get_json(silent=True) or {}
 
     def go(cur):
         b = g.current_business_id
+        within_limit(cur, "users")
         email, role = text(body, "email").lower(), text(body, "role", True, 30)
         if role not in ("admin", "hr", "manager", "staff"):
             raise Bad("Role must be admin, hr, manager or staff.")
@@ -612,13 +1067,33 @@ def user_create(business_id):
     return run(go)
 
 
+def member(cur, uid, lock=False):
+    m = one(cur, "SELECT role, membership_status FROM business_users WHERE business_id=%s AND user_id=%s" + (" FOR UPDATE" if lock else ""), (g.current_business_id, uid))
+    if not m:
+        raise Bad("User not found.", 404)
+    return m
+
+
+@bp.put(URL + "/users/<int:uid>")
+@guard("Settings", None, 2, ADM)
+def user_role(business_id, uid):
+    role = (request.get_json(silent=True) or {}).get("role")
+
+    def go(cur):
+        m = member(cur, uid, True)
+        if m["role"] == "owner" or uid == g.current_user_id:
+            raise Bad("You cannot change the owner's or your own role.")
+        if role not in ("admin", "hr", "manager", "staff"):
+            raise Bad("Role must be admin, hr, manager or staff.")
+        cur.execute("UPDATE business_users SET role=%s WHERE business_id=%s AND user_id=%s", (role, g.current_business_id, uid))
+    return run(go)
+
+
 @bp.post(URL + "/users/<int:uid>/toggle")
-@require_business_access(ADM)
+@guard("Settings", None, 2, ADM)
 def user_toggle(business_id, uid):
     def go(cur):
-        m = one(cur, "SELECT role, membership_status FROM business_users WHERE business_id=%s AND user_id=%s FOR UPDATE", (g.current_business_id, uid))
-        if not m:
-            raise Bad("User not found.", 404)
+        m = member(cur, uid, True)
         if m["role"] == "owner" or uid == g.current_user_id:
             raise Bad("You cannot suspend the owner or yourself.")
         cur.execute("UPDATE business_users SET membership_status=%s WHERE business_id=%s AND user_id=%s",
@@ -626,13 +1101,44 @@ def user_toggle(business_id, uid):
     return run(go)
 
 
+@bp.post(URL + "/users/<int:uid>/reset")
+@guard("Settings", None, 2, ADM)
+def user_reset(business_id, uid):
+    def go(cur):
+        m = member(cur, uid, True)
+        if uid == g.current_user_id:
+            raise Bad("Use Change password for your own account.")
+        if m["role"] == "owner" and g.current_role != "super_admin":
+            raise Bad("Only the platform administrator can reset the owner's password.", 403)
+        temp = secrets.token_urlsafe(9)
+        cur.execute("UPDATE app_users SET password_hash=%s, must_change_password=TRUE WHERE user_id=%s", (generate_password_hash(temp), uid))
+        cur.execute("UPDATE password_reset_requests SET resolved_at=CURRENT_TIMESTAMP WHERE user_id=%s AND resolved_at IS NULL", (uid,))
+        return {"temporary_password": temp}
+    return run(go)
+
+
+@bp.put(URL + "/permissions")
+@guard("Settings", "roles", 2, ADM)
+def permission_set(business_id):
+    body = request.get_json(silent=True) or {}
+
+    def go(cur):
+        role, module, level = text(body, "role"), text(body, "module"), as_int(body.get("level"), "level")
+        if role not in EDITABLE_ROLES or module not in MODULES or module == "Settings" or level not in (0, 1, 2):
+            raise Bad("That permission cannot be changed.")
+        cur.execute("""INSERT INTO role_permissions (business_id, role, module, level) VALUES (%s,%s,%s,%s)
+            ON CONFLICT (business_id, role, module) DO UPDATE SET level = EXCLUDED.level""", (g.current_business_id, role, module, level))
+    return run(go)
+
+
+# ------------------------------------------------------------------ account passwords
 @bp.post("/api/auth/change-password")
 def change_password():
     header = request.headers.get("Authorization", "")
     body = request.get_json(silent=True) or {}
     try:
         uid = get_serializer().loads(header[7:].strip(), max_age=TOKEN_MAX_AGE).get("user_id")
-    except (BadSignature, SignatureExpired):
+    except (BadSignature, SignatureExpired, TypeError, AttributeError):
         return jsonify({"error": "Please log in again."}), 401
     new = str(body.get("new") or "")
     if len(new) < 8:
@@ -646,13 +1152,22 @@ def change_password():
     return run(go)
 
 
-# ---------------------------------------------------------------- platform console (super admin only)
-PLANS = ("free", "basic", "premium")
+@bp.post("/api/auth/forgot-password")
+@limiter.limit("5 per hour")
+def forgot_password():
+    email = str((request.get_json(silent=True) or {}).get("email") or "").strip().lower()
+
+    def go(cur):
+        if email and len(email) <= 150:
+            u = one(cur, "SELECT user_id FROM app_users WHERE LOWER(email)=%s AND account_status='active'", (email,))
+            if u and not one(cur, "SELECT 1 FROM password_reset_requests WHERE user_id=%s AND resolved_at IS NULL", (u["user_id"],)):
+                cur.execute("INSERT INTO password_reset_requests (user_id, email) VALUES (%s,%s)", (u["user_id"], email))
+        return {"message": "If that email has an account, your administrator has been notified and will send you a temporary password."}
+    return run(go)
 
 
+# ------------------------------------------------------------------ platform console (super admin only)
 def platform_admin(view):
-    from functools import wraps
-
     @wraps(view)
     def wrapped(*args, **kwargs):
         header = request.headers.get("Authorization", "")
@@ -676,15 +1191,17 @@ def platform_admin(view):
 def platform_overview():
     def go(cur):
         biz = many(cur, """SELECT b.business_id AS id, b.business_name AS name, COALESCE(b.business_type,'') AS type,
-            COALESCE(b.business_email,'') AS email, COALESCE(b.business_phone,'') AS phone, COALESCE(b.subscription_status,'free') AS plan,
-            b.is_active AS active, b.created_at AS date,
+            COALESCE(b.business_email,'') AS email, COALESCE(b.business_phone,'') AS phone, COALESCE(b.business_address,'') AS address,
+            COALESCE(b.subscription_status,'free') AS plan, b.is_active AS active, b.created_at AS date,
             (SELECT COUNT(*) FROM business_users x WHERE x.business_id = b.business_id AND x.membership_status = 'active') AS users,
             (SELECT COALESCE(SUM(total_amount),0) FROM sales s WHERE s.business_id = b.business_id AND NOT s.is_voided) AS sales,
             o.full_name AS owner, o.email AS owner_email
             FROM businesses b LEFT JOIN LATERAL (SELECT u.full_name, u.email FROM business_users bu JOIN app_users u ON u.user_id = bu.user_id
                 WHERE bu.business_id = b.business_id AND bu.role = 'owner' ORDER BY bu.membership_id LIMIT 1) o ON TRUE
             ORDER BY b.business_id""")
-        return {"businesses": biz, "users": one(cur, "SELECT COUNT(*) AS n FROM app_users")["n"]}
+        reqs = many(cur, """SELECT r.request_id AS id, r.user_id AS uid, r.email, u.full_name AS name, r.created_at AS date
+            FROM password_reset_requests r JOIN app_users u ON u.user_id = r.user_id WHERE r.resolved_at IS NULL ORDER BY r.request_id DESC LIMIT 100""")
+        return {"businesses": biz, "requests": reqs, "users": one(cur, "SELECT COUNT(*) AS n FROM app_users")["n"]}
     return run(go)
 
 
@@ -711,6 +1228,21 @@ def platform_create_business():
                        (owner, email, generate_password_hash(temp)))
         cur.execute("INSERT INTO business_users (business_id, user_id, role, membership_status) VALUES (%s,%s,'owner','active')", (bid, user["user_id"]))
         return {"business_id": bid, "temporary_password": temp}
+    return run(go)
+
+
+@bp.put("/api/platform/businesses/<int:bid>")
+@platform_admin
+def platform_edit_business(bid):
+    body = request.get_json(silent=True) or {}
+
+    def go(cur):
+        vals = (text(body, "name"), text(body, "type", False, 100), text(body, "email", False), text(body, "phone", False, 30), text(body, "address", False, 500))
+        cur.execute("UPDATE businesses SET business_name=%s, business_type=%s, business_email=%s, business_phone=%s, business_address=%s WHERE business_id=%s", (*vals, bid))
+        if not cur.rowcount:
+            raise Bad("Business not found.", 404)
+        cur.execute("""UPDATE business_settings SET business_name=%s, business_email=%s, business_phone=%s, business_address=%s, updated_at=CURRENT_TIMESTAMP
+            WHERE business_id=%s""", (vals[0], vals[2], vals[3], vals[4], bid))
     return run(go)
 
 
@@ -744,12 +1276,44 @@ def platform_set_plan(bid):
 @platform_admin
 def platform_reset_owner(bid):
     def go(cur):
-        o = one(cur, """SELECT bu.user_id FROM business_users bu WHERE bu.business_id=%s AND bu.role='owner' ORDER BY bu.membership_id LIMIT 1""", (bid,))
+        o = one(cur, "SELECT bu.user_id FROM business_users bu WHERE bu.business_id=%s AND bu.role='owner' ORDER BY bu.membership_id LIMIT 1", (bid,))
         if not o:
             raise Bad("This business has no owner.", 404)
-        if o["user_id"] == g.platform_user_id:
-            raise Bad("Use Change password for your own account.")
-        temp = secrets.token_urlsafe(9)
-        cur.execute("UPDATE app_users SET password_hash=%s, must_change_password=TRUE WHERE user_id=%s", (generate_password_hash(temp), o["user_id"]))
-        return {"temporary_password": temp}
+        return reset_user_password(cur, o["user_id"])
     return run(go)
+
+
+def reset_user_password(cur, uid):
+    if uid == g.platform_user_id:
+        raise Bad("Use Change password for your own account.")
+    temp = secrets.token_urlsafe(9)
+    cur.execute("UPDATE app_users SET password_hash=%s, must_change_password=TRUE WHERE user_id=%s", (generate_password_hash(temp), uid))
+    cur.execute("UPDATE password_reset_requests SET resolved_at=CURRENT_TIMESTAMP WHERE user_id=%s AND resolved_at IS NULL", (uid,))
+    return {"temporary_password": temp}
+
+
+@bp.post("/api/platform/users/<int:uid>/reset")
+@platform_admin
+def platform_reset_user(uid):
+    def go(cur):
+        if not one(cur, "SELECT 1 FROM app_users WHERE user_id=%s", (uid,)):
+            raise Bad("User not found.", 404)
+        return reset_user_password(cur, uid)
+    return run(go)
+
+
+@bp.post("/api/platform/requests/<int:rid>/dismiss")
+@platform_admin
+def platform_dismiss_request(rid):
+    return run(lambda cur: cur.execute("UPDATE password_reset_requests SET resolved_at=CURRENT_TIMESTAMP WHERE request_id=%s", (rid,)))
+
+
+def ensure_schema():
+    """Apply migration.sql at startup (it is idempotent), so deploy order never matters."""
+    import os
+    path = os.path.join(os.path.dirname(__file__), "migration.sql")
+    with open(path, encoding="utf-8") as f:
+        sql = f.read()
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql)

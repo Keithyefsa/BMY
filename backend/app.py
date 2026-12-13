@@ -8,7 +8,7 @@ from database import get_db_connection
 from auth import auth
 from extensions import limiter
 from permissions import require_business_access
-from modules import bp as modules_bp
+from modules import bp as modules_bp, ensure_schema
 
 
 app = Flask(__name__)
@@ -23,6 +23,11 @@ CORS(app, resources={r"/api/*": {"origins": origins}})
 limiter.init_app(app)
 app.register_blueprint(auth)
 app.register_blueprint(modules_bp)
+
+try:
+    ensure_schema()
+except Exception:
+    app.logger.exception("Could not apply backend/migration.sql. Run it manually in the Neon SQL Editor.")
 
 
 @app.route("/", methods=["GET"])
