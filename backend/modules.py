@@ -110,6 +110,12 @@ def run(fn):
         with get_db_connection() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 result = fn(cur)
+                # psycopg Cursor.execute() returns the cursor itself. Mutation
+                # routes often return that value from a lambda; never pass a
+                # live cursor to Flask's JSON encoder. A successful write has
+                # no response payload, so return the standard success object.
+                if result is cur:
+                    result = None
         return jsonify(clean(result) if result is not None else {"status": "ok"})
     except Bad as e:
         return jsonify({"error": e.msg}), e.code
