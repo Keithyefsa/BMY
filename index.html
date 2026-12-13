@@ -87,7 +87,8 @@ body.ro main .btn:not(.keep){display:none}
 <script>
 const $=s=>document.querySelector(s);
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const today=()=>new Date().toISOString().slice(0,10);
+const kampalaDate=(date=new Date(),dayOffset=0)=>{const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Kampala',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date);const get=t=>Number(parts.find(p=>p.type===t).value);return new Date(Date.UTC(get('year'),get('month')-1,get('day')+dayOffset)).toISOString().slice(0,10)};
+const today=()=>kampalaDate();
 const S={biz:{name:'',currency:'UGX',tax:0},prod:[],cus:[],sales:[],quo:[],ret:[],sup:[],pur:[],spay:[],exp:[],adj:[],ast:[],emp:[],att:[],leave:[],pay:[],ppay:[],users:[],audit:[],perm:{},me:{},plan:'free',feat:[],limits:{},usage:{},plat:{businesses:[],requests:[],users:0}};
 const U=n=>(S.biz.currency||'UGX')+' '+Math.round(+n||0).toLocaleString();
 let ROLE='',USER=null,BIZS=[],BIZ=+sessionStorage.getItem('bmy_biz')||0,TOK=sessionStorage.getItem('bmy_session_token')||'',plat=false,cur='dash';
@@ -287,7 +288,7 @@ const MODS=['Inventory','Purchases','Sales','Finance','HR & Payroll','Reports','
 const lim=w=>S.limits[w]==null?'unlimited':S.limits[w];
 const promo=()=>S.plan=='free'?`<div class="promo"><div><b>Powered by YefsaTech</b><small>You are on the Free plan. Upgrade for purchasing, quotes, invoices, assets, payroll and more.</small></div><a class="btn" style="text-decoration:none" href="${SITE}" target="_blank" rel="noopener">Explore plans</a></div>`:'';
 // ---------- charts ----------
-const lastDays=n=>Array.from({length:n},(_,i)=>{const d=new Date();d.setDate(d.getDate()-(n-1-i));return d.toISOString().slice(0,10)});
+const lastDays=n=>Array.from({length:n},(_,i)=>kampalaDate(new Date(),-(n-1-i)));
 function bars(vals,labels,fmt){const w=340,h=120,m=Math.max(...vals,1),bw=w/vals.length;
 return `<svg class="chart" viewBox="0 0 ${w} ${h+24}" role="img" aria-label="Bar chart"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--cyan)"/><stop offset="1" stop-color="var(--blue)"/></linearGradient></defs>${vals.map((v,i)=>{const bh=Math.round(v/m*h);return `<g><title>${labels[i]}: ${fmt(v)}</title><rect x="${i*bw+3}" y="${h-bh}" width="${bw-6}" height="${Math.max(bh,v?2:0)}" rx="3" fill="url(#bg)"/><text x="${i*bw+bw/2}" y="${h+14}" text-anchor="middle">${labels[i]}</text></g>`}).join('')}</svg>`}
 function pairs(a,b,labels){const w=340,h=120,m=Math.max(...a,...b,1),bw=w/a.length;
@@ -296,7 +297,7 @@ const MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec
 // ---------- pages ----------
 const PG={
 dash(){const lo=lowItems().length,days=lastDays(14),perDay=days.map(d=>live().filter(s=>s.date.slice(0,10)==d).reduce((a,s)=>a+sNet(s),0));
-const ms=Array.from({length:6},(_,i)=>{const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-(5-i));return d.toISOString().slice(0,7)});
+const ms=Array.from({length:6},(_,i)=>{const p=kampalaDate().split('-').map(Number);return new Date(Date.UTC(p[0],p[1]-1-(5-i),1)).toISOString().slice(0,7)});
 const mRev=ms.map(m=>live().filter(s=>s.date.slice(0,7)==m).reduce((a,s)=>a+sNet(s),0)),mExp=ms.map(m=>S.exp.filter(e=>e.date.slice(0,7)==m).reduce((a,e)=>a+e.amt,0));
 const sold={};live().forEach(s=>s.items.forEach(l=>sold[l.p]=(sold[l.p]||0)+l.q));const top=Object.entries(sold).sort((a,b)=>b[1]-a[1]).slice(0,5),mx=Math.max(...top.map(t=>t[1]),1);
 return['Dashboard','',promo()+cards([['Net revenue',U(rev())],['Expenses + payroll',U(exps()+sal())],['Net profit',U(rev()-cogs()-exps()-sal())],['Stock value (cost)',U(S.prod.reduce((s,p)=>s+p.qty*p.cost,0))],['Low-stock items',lo],['Receivables',U(live().reduce((s,x)=>s+sBal(x),0))],...(FEAT('purchases')?[['Owed to suppliers',U(S.pur.filter(p=>p.status!='cancelled').reduce((s,p)=>s+pBal(p),0))]]:[])])
