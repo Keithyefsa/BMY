@@ -254,3 +254,11 @@ CREATE TABLE IF NOT EXISTS email_log (
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_email_log_created ON email_log(created_at DESC);
+
+
+-- ---- Super Admin per-business customization settings (isolated from business data)
+CREATE TABLE IF NOT EXISTS platform_business_customizations (
+    business_id BIGINT PRIMARY KEY REFERENCES businesses(business_id) ON DELETE CASCADE,
+    settings JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

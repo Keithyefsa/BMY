@@ -200,6 +200,10 @@ def check(module, feature, need):
     """Return an error response if the plan or role does not allow this call."""
     with get_db_connection() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
+            if not request.path.endswith("/local-mode"):
+                cfg = one(cur, "SELECT settings FROM platform_business_customizations WHERE business_id=%s", (g.current_business_id,))
+                if cfg and (cfg.get("settings") or {}).get("mode") == "local_sales":
+                    return jsonify({"error": "This business uses Local Sales Mode. Products and sales are stored on this device."}), 403
             plan = plan_of(cur, g.current_business_id)
             g.plan = plan
             if feature and not has(plan, feature):
@@ -1287,6 +1291,68 @@ def platform_overview():
         reqs = many(cur, """SELECT r.request_id AS id, r.user_id AS uid, r.email, u.full_name AS name, r.created_at AS date
             FROM password_reset_requests r JOIN app_users u ON u.user_id = r.user_id WHERE r.resolved_at IS NULL ORDER BY r.request_id DESC LIMIT 100""")
         return {"businesses": biz, "requests": reqs, "users": one(cur, "SELECT COUNT(*) AS n FROM app_users")["n"]}
+    return run(go)
+
+
+@bp.get("/api/platform/businesses/<int:bid>/customization")
+@platform_admin
+def platform_get_business_customization(bid):
+    def go(cur):
+        if not one(cur, "SELECT business_id FROM businesses WHERE business_id=%s", (bid,)):
+            raise Bad("Business not found.", 404)
+        row = one(cur, "SELECT settings FROM platform_business_customizations WHERE business_id=%s", (bid,))
+        settings = row["settings"] if row else {}
+        return {"business_id": bid, "settings": settings or {}}
+    return run(go)
+
+
+@bp.put("/api/platform/businesses/<int:bid>/customization")
+@platform_admin
+def platform_save_business_customization(bid):
+    body = request.get_json(silent=True) or {}
+    settings = body.get("settings")
+    if not isinstance(settings, dict):
+        return jsonify({"error": "Customization settings are invalid."}), 400
+    allowed = {
+        "mode": ("standard", "local_sales"),
+        "products_enabled": (True, False),
+        "sales_enabled": (True, False),
+        "local_storage": (True, False),
+        "receipt_serial_numbers": (True, False),
+        "receipt_number_red": (True, False),
+        "profile_admin_only": (True, False),
+        "profile_name": None, "profile_phone": None, "profile_email": None,
+        "profile_address": None, "profile_logo": None, "profile_currency": None,
+        "profile_footer": None,
+    }
+    clean_settings = {}
+    for key, choices in allowed.items():
+        value = settings.get(key, "standard" if key == "mode" else ("" if choices is None else False))
+        if choices is not None and value not in choices:
+            raise Bad("Invalid customization value for " + key + ".")
+        if choices is None:
+            value = str(value or "").strip()
+            if len(value) > (180000 if key == "profile_logo" else 500):
+                raise Bad("Customization field is too long: " + key + ".")
+        clean_settings[key] = value
+    def go(cur):
+        if not one(cur, "SELECT business_id FROM businesses WHERE business_id=%s", (bid,)):
+            raise Bad("Business not found.", 404)
+        cur.execute("""INSERT INTO platform_business_customizations (business_id, settings, updated_at)
+            VALUES (%s,%s::jsonb,CURRENT_TIMESTAMP)
+            ON CONFLICT (business_id) DO UPDATE SET settings=EXCLUDED.settings, updated_at=CURRENT_TIMESTAMP""",
+            (bid, json.dumps(clean_settings)))
+        return {"status": "ok", "business_id": bid, "settings": clean_settings}
+    return run(go)
+
+
+@bp.get(URL + "/local-mode")
+@guard(None, None, need=1)
+def business_local_mode(business_id):
+    def go(cur):
+        row = one(cur, "SELECT settings FROM platform_business_customizations WHERE business_id=%s", (g.current_business_id,))
+        settings = row["settings"] if row else {}
+        return {"settings": settings or {}}
     return run(go)
 
 
