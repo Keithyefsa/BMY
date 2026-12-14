@@ -1,5 +1,6 @@
 
 import os
+import hashlib
 
 from flask import Blueprint, request, jsonify
 from itsdangerous import (
@@ -7,7 +8,7 @@ from itsdangerous import (
     BadSignature,
     SignatureExpired
 )
-from werkzeug.security import check_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from database import get_db_connection
 from extensions import limiter, login_rate_limit_key
@@ -28,6 +29,42 @@ def get_serializer():
         secret,
         salt="bmy-auth-v1"
     )
+
+
+
+
+@auth.route("/complete-password-setup", methods=["POST"])
+@limiter.limit("10 per hour")
+def complete_password_setup():
+    data = request.get_json(silent=True) or {}
+    raw = str(data.get("token") or "")
+    new_password = data.get("password") or ""
+    if len(raw) < 30:
+        return jsonify({"error": "This password setup link is invalid or expired."}), 400
+    if not isinstance(new_password, str) or len(new_password) < 8:
+        return jsonify({"error": "Password must be at least 8 characters."}), 400
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    try:
+        with get_db_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("""SELECT token_id,user_id FROM password_setup_tokens
+                    WHERE token_hash=%s AND used_at IS NULL AND expires_at>CURRENT_TIMESTAMP
+                    FOR UPDATE""", (digest,))
+                row = cursor.fetchone()
+                if not row:
+                    return jsonify({"error": "This password setup link is invalid or expired."}), 400
+                token_id, user_id = row
+                cursor.execute("UPDATE app_users SET password_hash=%s,must_change_password=FALSE WHERE user_id=%s AND account_status='active'",
+                               (generate_password_hash(new_password), user_id))
+                if cursor.rowcount != 1:
+                    return jsonify({"error": "This account is not active."}), 400
+                cursor.execute("UPDATE password_setup_tokens SET used_at=CURRENT_TIMESTAMP WHERE token_id=%s", (token_id,))
+                cursor.execute("UPDATE password_setup_tokens SET used_at=CURRENT_TIMESTAMP WHERE user_id=%s AND used_at IS NULL", (user_id,))
+                cursor.execute("UPDATE password_reset_requests SET resolved_at=CURRENT_TIMESTAMP WHERE user_id=%s AND resolved_at IS NULL", (user_id,))
+        return jsonify({"status": "success", "message": "Password saved. You can now sign in."}), 200
+    except Exception:
+        auth.logger.exception("Password setup failed")
+        return jsonify({"error": "Unable to save the password. Please try again."}), 500
 
 
 @auth.route("/login", methods=["POST"])

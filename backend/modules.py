@@ -10,6 +10,10 @@ import datetime
 import decimal
 import json
 import secrets
+import hashlib
+from html import escape as html_escape
+from datetime import timedelta
+from urllib.parse import quote
 from functools import wraps
 
 from flask import Blueprint, current_app, g, jsonify, request
@@ -21,6 +25,7 @@ from auth import TOKEN_MAX_AGE, get_serializer
 from database import get_db_connection
 from extensions import limiter
 from permissions import require_business_access
+from email_service import send_email
 
 bp = Blueprint("modules", __name__)
 URL = "/api/business/<int:business_id>"
@@ -132,6 +137,30 @@ def one(cur, sql, p=()):
 def many(cur, sql, p=()):
     cur.execute(sql, p)
     return cur.fetchall()
+
+
+def create_password_setup_link(cur, user_id, email, full_name, send_now=True):
+    raw = secrets.token_urlsafe(40)
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    cur.execute("UPDATE password_setup_tokens SET used_at=CURRENT_TIMESTAMP WHERE user_id=%s AND used_at IS NULL", (user_id,))
+    cur.execute("INSERT INTO password_setup_tokens (user_id, token_hash, expires_at) VALUES (%s,%s,CURRENT_TIMESTAMP + INTERVAL '2 hours')", (user_id, digest))
+    base = __import__("os").getenv("BMY_FRONTEND_URL", "https://bmy.yefsatech.online").rstrip("/")
+    link = base + "/?setup_token=" + quote(raw)
+    result = {"setup_url": link, "email_sent": False}
+    if send_now:
+        safe_name = (full_name or "there").replace("<", "&lt;").replace(">", "&gt;")
+        sent = send_email(email, "Set up your BMY password", f"<p>Hello {safe_name},</p><p>Your BMY account is ready. Use the secure link below to create your password. This link expires in 2 hours and can only be used once.</p><p><a href=\"{link}\">Set up my password</a></p><p>If you did not expect this email, you can ignore it.</p>", f"Hello {full_name or 'there'}, set up your BMY password using this link (expires in 2 hours): {link}")
+        result["email_sent"] = bool(sent.get("sent"))
+        result["email_error"] = sent.get("error")
+        cur.execute("INSERT INTO email_log (recipient,subject,email_type,status,provider_message_id,error_message) VALUES (%s,%s,'password_setup',%s,%s,%s)", (email, "Set up your BMY password", "sent" if sent.get("sent") else "failed", sent.get("message_id"), sent.get("error")))
+    return result
+
+
+def email_temporary_password(cur, email, full_name, password):
+    safe_name = (full_name or "there").replace("<", "&lt;").replace(">", "&gt;")
+    sent = send_email(email, "Your temporary BMY password", f"<p>Hello {safe_name},</p><p>Your administrator has issued a temporary password for your BMY account:</p><p><strong>{password}</strong></p><p>Sign in at <a href=\"https://bmy.yefsatech.online/\">BMY</a> and change this password immediately.</p>", f"Your temporary BMY password is: {password}. Sign in at https://bmy.yefsatech.online/ and change it immediately.")
+    cur.execute("INSERT INTO email_log (recipient,subject,email_type,status,provider_message_id,error_message) VALUES (%s,%s,'temporary_password',%s,%s,%s)", (email, "Your temporary BMY password", "sent" if sent.get("sent") else "failed", sent.get("message_id"), sent.get("error")))
+    return bool(sent.get("sent")), sent.get("error")
 
 
 def group_by(rows, key):
@@ -475,6 +504,31 @@ def customer_update(business_id, cid):
                     (text(body, "name"), text(body, "phone", False, 20), text(body, "email", False), text(body, "address", False, 300), g.current_business_id, cid))
         if not cur.rowcount:
             raise Bad("Customer not found.", 404)
+    return run(go)
+
+
+@bp.post(URL + "/customers/<int:cid>/email")
+@guard("Sales", "customers")
+def customer_email(business_id, cid):
+    body = request.get_json(silent=True) or {}
+    subject = text(body, "subject", limit=200)
+    message = text(body, "message", limit=10000)
+
+    def go(cur):
+        customer = one(cur, "SELECT full_name,email FROM customers WHERE business_id=%s AND customer_id=%s", (g.current_business_id, cid))
+        if not customer:
+            raise Bad("Customer not found.", 404)
+        if not customer["email"]:
+            raise Bad("This customer does not have an email address.")
+        business = one(cur, "SELECT business_name FROM businesses WHERE business_id=%s", (g.current_business_id,))
+        safe_name = html_escape(customer["full_name"] or "Customer")
+        safe_business = html_escape(business["business_name"] if business else "BMY business")
+        html_message = html_escape(message).replace("\n", "<br>")
+        sent = send_email(customer["email"], subject, f"<p>Hello {safe_name},</p><p>{html_message}</p><p>{safe_business}</p>", f"Hello {customer['full_name']},\n\n{message}\n\n{business['business_name'] if business else 'BMY business'}")
+        cur.execute("INSERT INTO email_log (recipient,subject,email_type,status,provider_message_id,error_message) VALUES (%s,%s,'customer_message',%s,%s,%s)", (customer["email"], subject, "sent" if sent.get("sent") else "failed", sent.get("message_id"), sent.get("error")))
+        if not sent.get("sent"):
+            raise Bad(sent.get("error") or "Email could not be sent.", 502)
+        return {"message": "Email sent.", "recipient": customer["email"]}
     return run(go)
 
 
@@ -1061,17 +1115,36 @@ def user_create(business_id):
         email, role = text(body, "email").lower(), text(body, "role", True, 30)
         if role not in ("admin", "hr", "manager", "staff"):
             raise Bad("Role must be admin, hr, manager or staff.")
-        temp, user = None, one(cur, "SELECT user_id FROM app_users WHERE LOWER(email)=%s", (email,))
+        temp, user = None, one(cur, "SELECT user_id, full_name FROM app_users WHERE LOWER(email)=%s", (email,))
+        created_new_user = user is None
         if not user:
             temp = secrets.token_urlsafe(9)
-            user = one(cur, "INSERT INTO app_users (full_name, email, password_hash, account_status, must_change_password) VALUES (%s,%s,%s,'active',TRUE) RETURNING user_id",
+            user = one(cur, "INSERT INTO app_users (full_name, email, password_hash, account_status, must_change_password) VALUES (%s,%s,%s,'active',TRUE) RETURNING user_id, full_name",
                        (text(body, "name"), email, generate_password_hash(temp)))
         if one(cur, "SELECT 1 FROM business_users WHERE business_id=%s AND user_id=%s", (b, user["user_id"])):
             raise Bad("This person already belongs to the business.")
         cur.execute("INSERT INTO business_users (business_id, user_id, role, membership_status) VALUES (%s,%s,%s,'active')", (b, user["user_id"], role))
-        return {"temporary_password": temp}
+        result = {"temporary_password": temp, "user_id": user["user_id"], "new_user": created_new_user}
+        method = body.get("credential_method", "temporary")
+        if method == "setup_link":
+            result.update(create_password_setup_link(cur, user["user_id"], email, user["full_name"], True))
+        elif temp and body.get("email_temporary_password"):
+            result["temporary_password_email_sent"], result["email_error"] = email_temporary_password(cur, email, user["full_name"], temp)
+        return result
     return run(go)
 
+
+
+@bp.post(URL + "/users/<int:uid>/setup-link")
+@guard("Settings", None, 2, ADM)
+def user_setup_link(business_id, uid):
+    def go(cur):
+        m = member(cur, uid, True)
+        row = one(cur, "SELECT full_name,email FROM app_users WHERE user_id=%s", (uid,))
+        if not row:
+            raise Bad("User not found.", 404)
+        return create_password_setup_link(cur, uid, row["email"], row["full_name"], bool((request.get_json(silent=True) or {}).get("send_email", True)))
+    return run(go)
 
 def member(cur, uid, lock=False):
     m = one(cur, "SELECT role, membership_status FROM business_users WHERE business_id=%s AND user_id=%s" + (" FOR UPDATE" if lock else ""), (g.current_business_id, uid))
@@ -1117,9 +1190,13 @@ def user_reset(business_id, uid):
         if m["role"] == "owner" and g.current_role != "super_admin":
             raise Bad("Only the platform administrator can reset the owner's password.", 403)
         temp = secrets.token_urlsafe(9)
+        row = one(cur, "SELECT email,full_name FROM app_users WHERE user_id=%s", (uid,))
         cur.execute("UPDATE app_users SET password_hash=%s, must_change_password=TRUE WHERE user_id=%s", (generate_password_hash(temp), uid))
         cur.execute("UPDATE password_reset_requests SET resolved_at=CURRENT_TIMESTAMP WHERE user_id=%s AND resolved_at IS NULL", (uid,))
-        return {"temporary_password": temp}
+        result = {"temporary_password": temp}
+        if (request.get_json(silent=True) or {}).get("email_temporary_password"):
+            result["temporary_password_email_sent"], result["email_error"] = email_temporary_password(cur, row["email"], row["full_name"], temp)
+        return result
     return run(go)
 
 
@@ -1164,11 +1241,13 @@ def forgot_password():
     email = str((request.get_json(silent=True) or {}).get("email") or "").strip().lower()
 
     def go(cur):
+        # Always return the same public message to avoid account enumeration.
         if email and len(email) <= 150:
-            u = one(cur, "SELECT user_id FROM app_users WHERE LOWER(email)=%s AND account_status='active'", (email,))
-            if u and not one(cur, "SELECT 1 FROM password_reset_requests WHERE user_id=%s AND resolved_at IS NULL", (u["user_id"],)):
-                cur.execute("INSERT INTO password_reset_requests (user_id, email) VALUES (%s,%s)", (u["user_id"], email))
-        return {"message": "If that email has an account, your administrator has been notified and will send you a temporary password."}
+            u = one(cur, "SELECT user_id,full_name,email FROM app_users WHERE LOWER(email)=%s AND account_status='active'", (email,))
+            if u:
+                result = create_password_setup_link(cur, u["user_id"], u["email"], u["full_name"], True)
+                cur.execute("UPDATE password_reset_requests SET resolved_at=CURRENT_TIMESTAMP WHERE user_id=%s AND resolved_at IS NULL", (u["user_id"],))
+        return {"message": "If that email has an active BMY account, a password setup link will be sent shortly."}
     return run(go)
 
 
@@ -1278,6 +1357,62 @@ def platform_set_plan(bid):
     return run(go)
 
 
+@bp.put("/api/platform/businesses/<int:bid>/owner")
+@platform_admin
+def platform_edit_owner(bid):
+    body = request.get_json(silent=True) or {}
+
+    def go(cur):
+        owner = one(cur, "SELECT u.user_id,u.email FROM business_users bu JOIN app_users u ON u.user_id=bu.user_id WHERE bu.business_id=%s AND bu.role='owner' AND bu.membership_status='active' ORDER BY bu.membership_id LIMIT 1 FOR UPDATE OF u", (bid,))
+        if not owner:
+            raise Bad("This business has no active owner. Use Transfer owner to assign one.", 404)
+        name = text(body, "name")
+        email = text(body, "email").lower()
+        if "@" not in email or len(email) > 254:
+            raise Bad("Enter a valid owner email address.")
+        duplicate = one(cur, "SELECT user_id FROM app_users WHERE LOWER(email)=%s AND user_id<>%s", (email, owner["user_id"]))
+        if duplicate:
+            raise Bad("That email is already attached to another BMY account. Use Transfer owner if that account should become the owner.", 409)
+        cur.execute("UPDATE app_users SET full_name=%s,email=%s WHERE user_id=%s", (name, email, owner["user_id"]))
+        return {"message": "Owner details updated.", "user_id": owner["user_id"]}
+    return run(go)
+
+
+@bp.post("/api/platform/businesses/<int:bid>/transfer-owner")
+@platform_admin
+def platform_transfer_owner(bid):
+    body = request.get_json(silent=True) or {}
+
+    def go(cur):
+        business = one(cur, "SELECT business_id FROM businesses WHERE business_id=%s FOR UPDATE", (bid,))
+        if not business:
+            raise Bad("Business not found.", 404)
+        name = text(body, "name")
+        email = text(body, "email").lower()
+        if "@" not in email or len(email) > 254:
+            raise Bad("Enter a valid new owner's email address.")
+        current = one(cur, "SELECT user_id FROM business_users WHERE business_id=%s AND role='owner' AND membership_status='active' ORDER BY membership_id LIMIT 1 FOR UPDATE", (bid,))
+        new_user = one(cur, "SELECT user_id,full_name,email FROM app_users WHERE LOWER(email)=%s FOR UPDATE", (email,))
+        created = False
+        temp = None
+        if not new_user:
+            temp = secrets.token_urlsafe(12)
+            new_user = one(cur, "INSERT INTO app_users (full_name,email,password_hash,account_status,must_change_password) VALUES (%s,%s,%s,'active',TRUE) RETURNING user_id,full_name,email", (name,email,generate_password_hash(temp)))
+            created = True
+        else:
+            cur.execute("UPDATE app_users SET full_name=%s WHERE user_id=%s", (name,new_user["user_id"]))
+        if current and current["user_id"] != new_user["user_id"]:
+            cur.execute("UPDATE business_users SET role='admin' WHERE business_id=%s AND user_id=%s AND role='owner'", (bid,current["user_id"]))
+        membership = one(cur, "SELECT membership_id FROM business_users WHERE business_id=%s AND user_id=%s FOR UPDATE", (bid,new_user["user_id"]))
+        if membership:
+            cur.execute("UPDATE business_users SET role='owner',membership_status='active' WHERE membership_id=%s", (membership["membership_id"],))
+        else:
+            cur.execute("INSERT INTO business_users (business_id,user_id,role,membership_status) VALUES (%s,%s,'owner','active')", (bid,new_user["user_id"]))
+        setup = create_password_setup_link(cur,new_user["user_id"],email,name,True) if created else {"email_sent":False,"setup_url":None}
+        return {"message":"Business ownership transferred.","new_owner_user_id":new_user["user_id"],"created_account":created,"temporary_password":temp,**setup}
+    return run(go)
+
+
 @bp.post("/api/platform/businesses/<int:bid>/reset-owner")
 @platform_admin
 def platform_reset_owner(bid):
@@ -1293,9 +1428,13 @@ def reset_user_password(cur, uid):
     if uid == g.platform_user_id:
         raise Bad("Use Change password for your own account.")
     temp = secrets.token_urlsafe(9)
+    row = one(cur, "SELECT email,full_name FROM app_users WHERE user_id=%s", (uid,))
     cur.execute("UPDATE app_users SET password_hash=%s, must_change_password=TRUE WHERE user_id=%s", (generate_password_hash(temp), uid))
     cur.execute("UPDATE password_reset_requests SET resolved_at=CURRENT_TIMESTAMP WHERE user_id=%s AND resolved_at IS NULL", (uid,))
-    return {"temporary_password": temp}
+    result = {"temporary_password": temp}
+    if (request.get_json(silent=True) or {}).get("email_temporary_password"):
+        result["temporary_password_email_sent"], result["email_error"] = email_temporary_password(cur, row["email"], row["full_name"], temp)
+    return result
 
 
 @bp.post("/api/platform/users/<int:uid>/reset")

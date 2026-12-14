@@ -230,3 +230,27 @@ CREATE TABLE IF NOT EXISTS password_reset_requests (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
     resolved_at TIMESTAMP
 );
+
+-- ---- BMY email delivery and one-time password setup links
+CREATE TABLE IF NOT EXISTS password_setup_tokens (
+    token_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES app_users(user_id) ON DELETE CASCADE,
+    token_hash CHAR(64) NOT NULL UNIQUE,
+    expires_at TIMESTAMP NOT NULL,
+    used_at TIMESTAMP,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_password_setup_tokens_user
+    ON password_setup_tokens(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS email_log (
+    email_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    recipient VARCHAR(254) NOT NULL,
+    subject VARCHAR(250) NOT NULL,
+    email_type VARCHAR(40) NOT NULL,
+    status VARCHAR(20) NOT NULL,
+    provider_message_id TEXT,
+    error_message TEXT,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_email_log_created ON email_log(created_at DESC);
