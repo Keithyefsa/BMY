@@ -17,7 +17,8 @@ BMY is a full business management system on the existing Flask API and Neon Post
 - **HR and payroll:** employees, attendance, leave, payroll with NSSF and PAYE settings, editable payslips and salary payments.
 - **Reports:** sales, stock, purchases, finance, receivables, payables, assets, profit by product, returns and HR, with CSV export.
 - **Settings:** business profile, users (roles, suspend, reset password), editable role permissions, audit log and plan overview.
-- **Platform console (super admin):** create, edit, activate and deactivate businesses, change plans, reset owner passwords and handle password requests.
+- **Platform console (super admin):** create, edit, activate and deactivate businesses, change plans, edit owner names and login emails, transfer business ownership to an existing or new BMY account, reset owner passwords and handle password requests.
+- **Email:** Brevo transactional sending for password setup/reset links, optional temporary-password emails, and direct customer messages from the customer list. Email attempts are recorded in `email_log`.
 - **Lists:** every list has search, date filters and paging.
 
 | Feature | Free | Basic | Premium |
@@ -39,7 +40,7 @@ BMY is a Progressive Web App named **BMY** with the YefsaTech icon. On Android C
 
 ## Upgrading an existing database
 
-Run `backend/migration.sql` once in the Neon SQL Editor. It only adds `quotes`, `quote_items`, `attendance` and `leave_requests`.
+The backend applies `backend/migration.sql` at startup. It is designed to be idempotent and adds the feature tables/columns used by this version. It does not reset existing business records. Keep a current database backup before deploying any schema update.
 
 ## Repository structure
 
@@ -78,10 +79,21 @@ Configure these environment variables in Render:
 
 - `DATABASE_URL`: the connection string for the existing Neon database.
 - `BMY_SECRET_KEY`: the existing Flask signing secret. Keep the current value so existing sessions remain valid.
-- `FRONTEND_ORIGINS`: `https://keithyefsa.github.io` (add any other exact trusted frontend origins only if needed).
+- `FRONTEND_ORIGINS`: `https://bmy.yefsatech.online` (add any other exact trusted frontend origins only if needed).
+- `BREVO_API_KEY`: the private Brevo API key.
+- `BREVO_SENDER_EMAIL`: `admin@yefsatech.online`.
+- `BREVO_SENDER_NAME`: `BMY`.
+- `BMY_FRONTEND_URL`: `https://bmy.yefsatech.online`.
 
 The frontend currently calls `https://bmy-api.yefsatech.online`. If that API domain changes, update the `API` constant in the script section of `index.html`.
 
 ## Database safety
 
 This application uses the existing database. Do not run schema reset scripts, `DROP TABLE`, `TRUNCATE`, or database recreation commands. The dashboard uses read-only SQL queries. The stock module reads existing product records and writes only the selected product's `quantity_in_stock` plus a corresponding `stock_adjustments` audit row. It does not reset, drop, truncate or recreate any table.
+
+
+## Brevo transactional email
+
+The backend sends password setup/reset links and, when explicitly selected by an administrator, temporary passwords. Setup links expire after two hours and are single-use. Customer messages can be sent from the customer list. All sends use the authenticated `admin@yefsatech.online` sender and are recorded in `email_log`. The API key must remain in Render environment variables and must never be committed to GitHub.
+
+Brevo is an outbound transactional email provider; it does not provide an inbox for `admin@yefsatech.online`.
