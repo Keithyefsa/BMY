@@ -11,7 +11,7 @@ BMY is a full business management system on the existing Flask API and Neon Post
 - **Themes:** dark (default) and light, switchable from the top bar and the sign-in screen.
 - **Inventory:** products, stock levels, adjustments, movements and stock counts.
 - **Purchases:** suppliers, purchase orders with many items, receiving, supplier payments and returns to suppliers.
-- **Sales:** many-item sales, customers (edit, delete, statements), customer payments, voids, quotes with convert-to-sale, invoices and customer returns.
+- **Sales:** point of sale with barcode scanner support (USB/Bluetooth scanners that type the code and press Enter), many-item sales, customers (edit, delete, statements), customer payments, voids, quotes with convert-to-sale, invoices and customer returns.
 - **Documents:** receipts, invoices, quotes, purchase orders, payslips and statements with the business logo, address, tax number, payment details and footer. They open ready to print.
 - **Finance:** expenses (edit and delete), income, profit and loss, and an asset register with straight-line depreciation.
 - **HR and payroll:** employees, attendance, leave, payroll with NSSF and PAYE settings, editable payslips and salary payments.
