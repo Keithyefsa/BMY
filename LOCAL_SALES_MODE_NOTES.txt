@@ -1,0 +1,11 @@
+BMY Local Sales Mode
+
+- Super Admin configures each business from Platform Console > Businesses > Customize.
+- Set Operating mode to Local Sales Mode and complete the receipt profile fields.
+- Local-mode businesses require an online login and an online mode/configuration check.
+- Products, stock, serial numbers, sales and receipts are saved in IndexedDB on that browser/device, namespaced by business ID. They are not synchronized to Neon and are not visible to Super Admin.
+- Standard BMY businesses continue to use the existing server-backed products and sales flow.
+- Phone serial numbers are stored as text and validated as 14–16 digits. Enter one serial per phone unit when adding stock. Accessories may have no serial.
+- Receipt numbers use RCT-000001 style and are red; phone serial numbers appear below the product on the Local Sales Mode receipt only.
+- Clearing browser data, changing browser, or changing device can make local records unavailable. Export/backup is not included in this Local Sales Mode build, so do not clear site data on a device holding records.
+- The backend migration is additive and is applied by the existing startup migration runner.
