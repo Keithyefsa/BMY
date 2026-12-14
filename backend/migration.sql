@@ -262,3 +262,9 @@ CREATE TABLE IF NOT EXISTS platform_business_customizations (
     settings JSONB NOT NULL DEFAULT '{}'::jsonb,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+
+-- ---- Point of Sale: barcode per product (unique within a business)
+ALTER TABLE products ADD COLUMN IF NOT EXISTS barcode VARCHAR(64);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_products_business_barcode
+    ON products(business_id, barcode) WHERE barcode IS NOT NULL AND barcode <> '';

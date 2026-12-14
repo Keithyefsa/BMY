@@ -280,7 +280,7 @@ def data(business_id):
         d["usage"] = {"users": one(cur, "SELECT COUNT(*) AS n FROM business_users WHERE business_id = %s", (b,))["n"],
                       "products": one(cur, "SELECT COUNT(*) AS n FROM products WHERE business_id = %s", (b,))["n"]}
         if on("Inventory"):
-            d["prod"] = many(cur, """SELECT product_id AS id, product_name AS name, COALESCE(sku,'') AS sku, purchase_price AS cost,
+            d["prod"] = many(cur, """SELECT product_id AS id, product_name AS name, COALESCE(sku,'') AS sku, COALESCE(barcode,'') AS barcode, purchase_price AS cost,
                 selling_price AS price, quantity_in_stock AS qty, reorder_level AS re FROM products WHERE business_id = %s ORDER BY product_name""", (b,))
             if has(plan, "adjustments"):
                 d["adj"] = many(cur, """SELECT product_id AS p, product_name AS pn, adjustment_type AS t, quantity_changed AS q, previous_quantity AS prev,
@@ -366,13 +366,16 @@ def product_create(business_id):
     def go(cur):
         within_limit(cur, "products")
         name, sku, cost, price, re = product_values(body)
+        barcode = text(body, "barcode", False, 64)
         if price <= 0:
             raise Bad("Selling price is required.")
         qty = int(num(body, "qty", 0, False))
+        if barcode and one(cur, "SELECT 1 FROM products WHERE business_id = %s AND barcode = %s", (g.current_business_id, barcode)):
+            raise Bad("That barcode is already used.")
         if sku and one(cur, "SELECT 1 FROM products WHERE sku = %s", (sku,)):
             raise Bad("That SKU is already used.")
-        cur.execute("""INSERT INTO products (business_id, product_name, sku, purchase_price, selling_price, quantity_in_stock, reorder_level)
-            VALUES (%s,%s,%s,%s,%s,%s,%s)""", (g.current_business_id, name, sku, cost, price, qty, re))
+        cur.execute("""INSERT INTO products (business_id, product_name, sku, barcode, purchase_price, selling_price, quantity_in_stock, reorder_level)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""", (g.current_business_id, name, sku, barcode or None, cost, price, qty, re))
     return run(go)
 
 
@@ -383,12 +386,15 @@ def product_update(business_id, pid):
 
     def go(cur):
         name, sku, cost, price, re = product_values(body)
+        barcode = text(body, "barcode", False, 64)
         if price <= 0:
             raise Bad("Selling price is required.")
+        if barcode and one(cur, "SELECT 1 FROM products WHERE business_id = %s AND barcode = %s AND product_id <> %s", (g.current_business_id, barcode, pid)):
+            raise Bad("That barcode is already used.")
         if sku and one(cur, "SELECT 1 FROM products WHERE sku = %s AND NOT (business_id = %s AND product_id = %s)", (sku, g.current_business_id, pid)):
             raise Bad("That SKU is already used.")
-        cur.execute("""UPDATE products SET product_name=%s, sku=%s, purchase_price=%s, selling_price=%s, reorder_level=%s
-            WHERE business_id=%s AND product_id=%s""", (name, sku, cost, price, re, g.current_business_id, pid))
+        cur.execute("""UPDATE products SET product_name=%s, sku=%s, barcode=%s, purchase_price=%s, selling_price=%s, reorder_level=%s
+            WHERE business_id=%s AND product_id=%s""", (name, sku, barcode or None, cost, price, re, g.current_business_id, pid))
         if not cur.rowcount:
             raise Bad("Product not found.", 404)
     return run(go)
