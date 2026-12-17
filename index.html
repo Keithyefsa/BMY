@@ -408,9 +408,44 @@ function localStockPage(){
 function localSalesPage(){
   const records=S.sales.slice().reverse().map(x=>{
     const total=x.items.reduce((a,l)=>a+l.q*l.price,0);
-    return `<div class="local-record"><div><b>${esc(x.customer||cusN(x.cus))}</b><small>${esc(String(x.date||'').slice(0,10))} · ${esc(x.items.map(l=>l.q+'× '+(l.n||P(l.p).name)).join(', '))}</small><small>${esc(x.method||'cash')}</small></div><div class="record-right"><b>${localMoney(total)}</b><small>RCT-${String(x.id).padStart(6,'0')}</small><button class="btn s g" onclick="docSale(${x.id},0)">Receipt</button></div></div>`;
+    return `<div class="local-record"><div><b>${esc(x.customer||cusN(x.cus))}</b><small>${esc(String(x.date||'').slice(0,10))} · ${esc(x.items.map(l=>l.q+'× '+(l.n||P(l.p).name)).join(', '))}</small><small>${esc(x.method||'cash')}</small></div><div class="record-right"><b>${localMoney(total)}</b><small>RCT-${String(x.id).padStart(6,'0')}</small><button class="btn s g" onclick="docSale(${x.id},0)">Receipt</button> <button class="btn s r" onclick="deleteLocalSale(${x.id})">Delete</button></div></div>`;
   }).join('');
   return ['Sales & receipts',btn('Generate sale','go(\"new\")'),localBack('Sales & receipts')+`<div class="local-panel"><h3>Saved sales</h3>${records?`<div class="local-items">${records}</div>`:'<div class="local-empty">No sales recorded yet.</div>'}</div>`];
+}
+async function deleteLocalSale(id){
+  if(!LOCAL_MODE)return alert('Receipt deletion is only available in Local Sales Mode.');
+  const sale=S.sales.find(x=>x.id===id);
+  if(!sale)return alert('This receipt could not be found.');
+  const receipt='RCT-'+String(sale.id).padStart(6,'0');
+  if(!confirm('Permanently delete '+receipt+'? The sale will be removed and its sold stock and serial numbers will be returned to available stock. This cannot be undone.'))return;
+  const beforeProd=JSON.stringify(S.prod),beforeSales=S.sales;
+  try{
+    const restore=new Map();
+    for(const line of (sale.items||[])){
+      const key=String(line.p);
+      if(!restore.has(key))restore.set(key,{qty:0,serials:[]});
+      const entry=restore.get(key);entry.qty+=Number(line.q)||0;entry.serials.push(...(line.serials||[]));
+    }
+    for(const [productId,entry] of restore){
+      const product=S.prod.find(p=>String(p.id)===productId);
+      if(!product)throw new Error('Cannot safely delete this receipt because a sold product is missing from the product list. Restore that product first.');
+      const available=product.serials||[];
+      const duplicates=entry.serials.filter(sn=>available.includes(sn));
+      if(duplicates.length)throw new Error('Cannot safely restore serial numbers because one or more are already marked as available. No changes were saved.');
+    }
+    for(const [productId,entry] of restore){
+      const product=S.prod.find(p=>String(p.id)===productId);
+      product.qty=(Number(product.qty)||0)+entry.qty;
+      if(entry.serials.length)product.serials=[...entry.serials,...(product.serials||[])];
+    }
+    S.sales=S.sales.filter(x=>x.id!==id);
+    await localSave();
+    go('sale');
+    alert(receipt+' was permanently deleted. Stock and serial numbers have been restored.');
+  }catch(e){
+    S.prod=JSON.parse(beforeProd);S.sales=beforeSales;
+    alert(e.message||'The receipt could not be deleted.');
+  }
 }
 function localCustomersPage(){
   const records=S.cus.map(c=>`<div class="local-record"><div><b>${esc(c.name)}</b><small>${esc(c.phone||'No phone number')}</small><small>${esc(c.email||'')}</small></div><div class="record-right"><button class="btn s g" onclick="addCus(S.cus.find(x=>x.id==${c.id}))">Edit</button> <button class="btn s r" onclick="delCus(${c.id})">Delete</button></div></div>`).join('');
