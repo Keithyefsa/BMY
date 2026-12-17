@@ -96,6 +96,15 @@ body.local-mode .local-brand b{display:block;font:700 19px Sora}
 body.local-mode .local-brand small{display:block;color:var(--mu);font-size:12px}
 body.local-mode .local-sub{text-align:center;color:var(--mu);letter-spacing:.18em;font-size:11px;font-weight:700;margin:0 0 22px}
 body.local-mode .local-menu{display:grid;gap:12px}
+body.local-mode .local-primary-menu .local-tile{min-height:82px;padding:17px 16px;border-radius:15px;background:linear-gradient(135deg,var(--p2),var(--panel))}
+body.local-mode .local-primary-menu .tile-icon{width:50px;height:50px;font-size:24px}
+body.local-mode .local-manage-title{margin:25px 0 12px}
+body.local-mode .local-manage-menu{grid-template-columns:1fr 1fr;gap:9px}
+body.local-mode .local-manage-menu .local-tile{min-height:92px;padding:12px;gap:9px}
+body.local-mode .local-manage-menu .tile-icon{width:38px;height:38px;font-size:19px}
+body.local-mode .local-manage-menu .local-tile b{font-size:13px}
+body.local-mode .local-manage-menu .local-tile small{font-size:10px}
+
 body.local-mode .local-tile{width:100%;display:flex;align-items:center;gap:14px;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:17px;padding:18px;color:var(--ink);cursor:pointer;font:inherit;box-shadow:var(--shadow)}
 body.local-mode .local-tile:active{transform:scale(.99)}
 body.local-mode .local-tile .tile-icon{width:46px;height:46px;display:grid;place-items:center;border-radius:13px;background:var(--p2);font-size:22px;flex:none}
@@ -165,9 +174,9 @@ const localDB=()=>new Promise((resolve,reject)=>{const q=indexedDB.open('bmy-loc
 async function localRead(){const d=await localDB();return new Promise((resolve,reject)=>{const t=d.transaction('businesses','readonly'),q=t.objectStore('businesses').get(String(BIZ));q.onsuccess=()=>resolve(q.result||{prod:[],sales:[],cus:[],nextProduct:1,nextSale:1,nextCustomer:1});q.onerror=()=>reject(q.error)})}
 async function localWrite(v){const d=await localDB();return new Promise((resolve,reject)=>{const t=d.transaction('businesses','readwrite');t.objectStore('businesses').put(v,String(BIZ));t.oncomplete=()=>resolve();t.onerror=()=>reject(t.error)})}
 const localSave=async()=>{await localWrite({prod:S.prod,sales:S.sales,cus:S.cus,nextProduct:S.nextProduct||1,nextSale:S.nextSale||1,nextCustomer:S.nextCustomer||1})};
-async function load(){const cfg=await api('/local-mode');LOCAL_CFG=cfg.settings||{};LOCAL_MODE=LOCAL_CFG.mode==='local_sales';if(LOCAL_MODE){ROLE='owner';const d=await localRead();Object.assign(S,{biz:{name:LOCAL_CFG.profile_name||'Local Sales Business',phone:LOCAL_CFG.profile_phone||'',email:LOCAL_CFG.profile_email||'',address:LOCAL_CFG.profile_address||'',logo:LOCAL_CFG.profile_logo||'',currency:LOCAL_CFG.profile_currency||'UGX',tax:0,tin:'',pay:'',foot:LOCAL_CFG.profile_footer||''},prod:d.prod||[],sales:d.sales||[],cus:d.cus||[],quo:[],ret:[],sup:[],pur:[],spay:[],exp:[],adj:[],ast:[],emp:[],att:[],leave:[],pay:[],ppay:[],users:[],audit:[],me:{},plan:'free',feat:['products','sales','customers'],limits:{products:null},usage:{products:(d.prod||[]).length},plat:S.plat});S.nextProduct=d.nextProduct||1;S.nextSale=d.nextSale||1;S.nextCustomer=d.nextCustomer||1;return}const d=await api('/data');ROLE=d.role;Object.assign(S,d)}
+async function load(){let cfg=null;try{const cached=sessionStorage.getItem('bmy_local_cfg_'+BIZ);if(cached)cfg=JSON.parse(cached)}catch(e){}if(cfg?.mode==='local_sales'){LOCAL_CFG=cfg;LOCAL_MODE=true}else{const fresh=await api('/local-mode');LOCAL_CFG=fresh.settings||{};LOCAL_MODE=LOCAL_CFG.mode==='local_sales';if(LOCAL_MODE){try{sessionStorage.setItem('bmy_local_cfg_'+BIZ,JSON.stringify(LOCAL_CFG))}catch(e){}}}if(LOCAL_MODE){ROLE='owner';const d=await localRead();Object.assign(S,{biz:{name:LOCAL_CFG.profile_name||'Local Sales Business',phone:LOCAL_CFG.profile_phone||'',email:LOCAL_CFG.profile_email||'',address:LOCAL_CFG.profile_address||'',logo:LOCAL_CFG.profile_logo||'',currency:LOCAL_CFG.profile_currency||'UGX',tax:0,tin:'',pay:'',foot:LOCAL_CFG.profile_footer||''},prod:d.prod||[],sales:d.sales||[],cus:d.cus||[],quo:[],ret:[],sup:[],pur:[],spay:[],exp:[],adj:[],ast:[],emp:[],att:[],leave:[],pay:[],ppay:[],users:[],audit:[],me:{},plan:'free',feat:['products','sales','customers'],limits:{products:null},usage:{products:(d.prod||[]).length},plat:S.plat});S.nextProduct=d.nextProduct||1;S.nextSale=d.nextSale||1;S.nextCustomer=d.nextCustomer||1;return}const d=await api('/data');ROLE=d.role;Object.assign(S,d)}
 async function loadPlat(){S.plat=await PL('/overview')}
-async function refresh(){try{plat?await loadPlat():await load()}catch(e){alert(e.message)}go(cur)}
+async function refresh(){if(!LOCAL_MODE){try{plat?await loadPlat():await load()}catch(e){alert(e.message)}}go(cur)}
 async function act(p){try{await p}catch(e){alert(e.message)}await refresh()}
 async function save(name,data){const dl=await window.claude?.use?.('downloads');if(dl){try{await dl.save({filename:name,data})}catch(e){}return}const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data]));a.download=name;a.click()}
 // ---------- plan, permissions ----------
@@ -373,27 +382,28 @@ const MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec
 const localMoney=n=>U(n);
 const localBack=(title)=>`<div class="local-head"><button class="local-back" type="button" onclick="go('dash')" aria-label="Back">‹</button><h2>${title}</h2></div>`;
 function localHomePage(){
-  const total=S.sales.reduce((a,x)=>a+x.items.reduce((b,l)=>b+l.q*l.price,0),0);
   return ['Local Sales Mode','',`
-    <div class="local-brand"><img src="yefsatech-icon-192.png" alt="YefsaTech"><div><b>${esc(S.biz.name||'Local Sales')}</b><small>Sales and inventory workspace</small></div></div>
-    <p class="local-sub">LOCAL SALES MANAGEMENT</p>
-    <div class="local-stats">
-      <div class="local-stat"><small>Products</small><b>${S.prod.length}</b></div>
-      <div class="local-stat"><small>Units in stock</small><b>${S.prod.reduce((a,p)=>a+(+p.qty||0),0)}</b></div>
-      <div class="local-stat"><small>Customers</small><b>${S.cus.length}</b></div>
-      <div class="local-stat"><small>Sales recorded</small><b>${S.sales.length}</b></div>
+    <div class="local-brand"><img src="yefsatech-icon-192.png" alt="YefsaTech"><div><b>${esc(S.biz.name||'Local Sales')}</b><small>Phone sales & electronic receipts</small></div></div>
+    <p class="local-sub">SALES & RECEIPTS</p>
+    <div class="local-menu local-primary-menu">
+      <button class="local-tile" onclick="go('new')"><span class="tile-icon">🧾</span><span><b>Generate receipt</b><small>Enter customer and product details, complete a sale</small></span></button>
+      <button class="local-tile" onclick="go('sale')"><span class="tile-icon">📄</span><span><b>Receipts</b><small>View, print and re-open saved receipts</small></span></button>
     </div>
-    <div class="local-menu">
-      <button class="local-tile" onclick="go('new')"><span class="tile-icon">🧾</span><span><b>Generate sale</b><small>Add customer and phone details, then create a receipt</small></span></button>
-      <button class="local-tile" onclick="go('prod')"><span class="tile-icon">📱</span><span><b>Products</b><small>Manage phone models, accessories and serial numbers</small></span></button>
-      <button class="local-tile" onclick="go('sale')"><span class="tile-icon">📄</span><span><b>Sales & receipts</b><small>View previous sales and print saved receipts</small></span></button>
-      <button class="local-tile" onclick="go('cus')"><span class="tile-icon">👥</span><span><b>Customers</b><small>Save and manage customer details</small></span></button>
+    <p class="local-sub local-manage-title">MANAGE YOUR SHOP</p>
+    <div class="local-menu local-manage-menu">
+      <button class="local-tile" onclick="go('prod')"><span class="tile-icon">📱</span><span><b>Products</b><small>Add phones, accessories and serial numbers</small></span></button>
+      <button class="local-tile" onclick="go('stock')"><span class="tile-icon">📦</span><span><b>Stock</b><small>Check available units and device serials</small></span></button>
+      <button class="local-tile" onclick="go('cus')"><span class="tile-icon">👥</span><span><b>Customers</b><small>View and manage customer details</small></span></button>
     </div>
     <div class="local-footer">Powered by <a href="https://www.yefsatech.online" target="_blank" rel="noopener">YefsaTech</a></div>`];
 }
 function localProductsPage(){
   const records=S.prod.map(p=>`<div class="local-record"><div><b>${esc(p.name)}</b><small>${esc(p.sku||'No SKU')} · ${p.qty} in stock${p.serials?.length?' · '+p.serials.length+' serials':''}</small><small>${localMoney(p.price)}</small></div><div class="record-right"><button class="btn s g" onclick="editP(${p.id})">Edit</button> <button class="btn s r" onclick="delP(${p.id})">Delete</button></div></div>`).join('');
   return ['Products',btn('+ Product','addP()'),localBack('Products')+`<div class="local-panel"><h3>Product catalogue</h3>${records?`<div class="local-items">${records}</div>`:'<div class="local-empty">No products yet. Add your first phone or accessory.</div>'}</div>`];
+}
+function localStockPage(){
+  const records=S.prod.map(p=>`<div class="local-record"><div><b>${esc(p.name)}</b><small>${p.qty} unit(s) available${p.serials?.length?' · '+p.serials.length+' serial number(s)':''}</small>${(p.serials||[]).slice(0,4).map(sn=>`<small>S/N: ${esc(sn)}</small>`).join('')}</div><div class="record-right"><b>${localMoney(p.price)}</b></div></div>`).join('');
+  return ['Stock','',localBack('Stock')+`<div class="local-panel"><h3>Available stock</h3>${records?`<div class="local-items">${records}</div>`:'<div class="local-empty">No stock yet. Add products and serial numbers first.</div>'}</div>`];
 }
 function localSalesPage(){
   const records=S.sales.slice().reverse().map(x=>{
@@ -455,10 +465,15 @@ async function completeLocalSale(){
   if(!POS.cart.length)return alert('Add at least one product first.');
   const b=$('#localComplete');b.disabled=true;
   try{
+    const name=$('#localCustomerName').value.trim(),phone=$('#localCustomerPhone').value.trim();
+    if(!name||!phone){alert('Enter the customer name and contact number first.');return}
+    let customer=S.cus.find(c=>(c.phone||'').replace(/\s+/g,'')===phone.replace(/\s+/g,''));
+    if(!customer){customer={id:S.nextCustomer++,name,phone,email:'',address:''};S.cus.push(customer)}else{customer.name=name;customer.phone=phone}
+    POS.cus=customer.id;
     const id=await posLocal();
-    POS.cart=[];POS.tend='';
+    const saved=S.sales.find(x=>x.id===id);if(saved&&POS.tend!==''){const total=saved.items.reduce((a,x)=>a+x.q*x.price,0);saved.paid=Math.max(0,Math.min(total,+POS.tend||0))}
+    POS.cart=[];POS.tend='';POS.cus=0;
     await localSave();
-    await load();
     go('sale');
     if(confirm('Sale saved. Open the receipt now?'))docSale(id,0);
   }catch(e){alert(e.message)}
@@ -531,8 +546,8 @@ let REPT='Sales';
 function upgradeBox(f){const p=PLAN_OF[f]||'basic';return `<div class="lock"><div class="big">🔒</div><h2>Included in the ${PNAME[p]} plan</h2><p>This feature is not part of your ${PNAME[S.plan]} plan. Upgrade to unlock it, together with everything else in ${PNAME[p]}.</p><a class="btn" style="text-decoration:none;display:inline-block" href="${SITE}" target="_blank" rel="noopener">Contact YefsaTech to upgrade</a> ${LVL('Settings')>=1?'<button class="btn g" onclick="go(\'plan\')">Compare plans</button>':''}</div>`}
 // ---------- navigation, page switching ----------
 function visible(it){if(LOCAL_MODE)return (it[0]==='prod'&&LOCAL_CFG.products_enabled!==false)||(it[0]==='sale'&&LOCAL_CFG.sales_enabled!==false)||(it[0]==='cus'&&LOCAL_CFG.customers_enabled!==false)||it[0]==='dash';return !it[2]||LVL(it[2])>=1}
-function go(k){if(LOCAL_MODE&&!['dash','prod','sale','cus','new'].includes(k))k='dash';if(LOCAL_MODE&&k==='pos')k='new';cur=k;document.body.classList.toggle('local-mode',LOCAL_MODE);sb.classList.remove('o');const it=plat?null:ITEM[k];let r;
-try{if(LOCAL_MODE&&k==='dash')r=['Local Sales Mode', '', cards([['Products',S.prod.length],['Units in stock',S.prod.reduce((a,p)=>a+p.qty,0)],['Customers',S.cus.length],['Sales recorded',S.sales.length]])+box('Device-only storage','<p>Products, serial numbers, sales and receipts are stored on this device only. They are not uploaded or synchronized.</p>')];else if(!plat&&it&&it.feat&&!FEAT(it.feat))r=PG.upgrade(it);else if(!LOCAL_MODE&&!plat&&it&&it.mod&&LVL(it.mod)<1)r=PG.noaccess();else r=PG[k]();
+function go(k){if(LOCAL_MODE&&!['dash','prod','stock','sale','cus','new'].includes(k))k='dash';if(LOCAL_MODE&&k==='pos')k='new';cur=k;document.body.classList.toggle('local-mode',LOCAL_MODE);sb.classList.remove('o');const it=plat?null:ITEM[k];let r;
+try{if(LOCAL_MODE)r=({dash:localHomePage,prod:localProductsPage,stock:localStockPage,sale:localSalesPage,cus:localCustomersPage,new:localSalePage})[k]();else if(!plat&&it&&it.feat&&!FEAT(it.feat))r=PG.upgrade(it);else if(!plat&&it&&it.mod&&LVL(it.mod)<1)r=PG.noaccess();else r=PG[k]();
 document.body.classList.toggle('ro',!plat&&!!it&&!!it.mod&&LVL(it.mod)<2&&FEAT(it.feat));
 const low=!plat&&LVL('Inventory')>=1&&k!='stock'&&k!='dash'&&it&&FEAT(it.feat)?lowItems().length:0;
 $('#ttl').textContent=r[0];$('#act').innerHTML=r[1];
@@ -550,7 +565,7 @@ const lockedBadge=it=>!plat&&it[3]&&!FEAT(it[3])?`<span class="lk">${PNAME[PLAN_
 sb.innerHTML=`<div class="brand"><img src="yefsatech-icon-192.png" alt="BMY"><div><b>BMY</b><small>${plat?'Platform console':esc(S.biz.name||'Business Management by Yefsa')}</small></div></div>`
 +groups.map(([g,l])=>`<div class="grp">${g?`<button class="gt" data-g="${esc(g)}">${g}<span>${OPEN[g]||l.some(x=>x[0]==cur)?'−':'+'}</span></button>`:''}${!g||OPEN[g]||l.some(x=>x[0]==cur)?l.map(it=>`<button class="nav ${it[0]==cur?'on':''}" data-go="${it[0]}"><span>${it[1]}</span>${lockedBadge(it)}</button>`).join(''):''}</div>`).join('')
 +(!plat&&S.plan=='free'?`<div class="sbp"><b>Powered by YefsaTech</b>You are on the Free plan. <a href="${SITE}" target="_blank" rel="noopener">See what you can unlock →</a></div>`:'')
-+`<div class="grp" style="margin-top:auto;border-top:1px solid var(--line)"><small style="color:var(--mu);display:block;padding:8px">${esc(USER?.full_name)} · ${esc(plat?'platform admin':ROLE)}${!plat?' · '+PNAME[S.plan]:''}</small>${!standalone()&&(dip||isIOS)?'<button class="nav" data-act="inst">Install BMY app</button>':''}<button class="nav" data-act="pw">Change password</button>${USER?.is_super_admin&&!plat?'<button class="nav" data-act="plat">← Platform console</button>':''}${!plat&&!USER?.is_super_admin?'<button class="nav" data-act="biz">Switch business</button>':''}<button class="nav" data-act="out">Log out</button></div>`}
++`<div class="grp" style="margin-top:auto;border-top:1px solid var(--line)"><small style="color:var(--mu);display:block;padding:8px">${esc(USER?.full_name)} · ${esc(plat?'platform admin':ROLE)}${!plat?' · '+PNAME[S.plan]:''}</small>${!standalone()&&(dip||isIOS)?'<button class="nav" data-act="inst">Install BMY app</button>':''}${!LOCAL_MODE?'<button class="nav" data-act="pw">Change password</button>':''}${!LOCAL_MODE&&USER?.is_super_admin&&!plat?'<button class="nav" data-act="plat">← Platform console</button>':''}${!LOCAL_MODE&&!plat&&!USER?.is_super_admin?'<button class="nav" data-act="biz">Switch business</button>':''}<button class="nav" data-act="out">Log out</button></div>`}
 sb.addEventListener('click',e=>{const t=e.target.closest('button');if(!t)return;const d=t.dataset;
 if(d.go)go(d.go);else if(d.g){OPEN[d.g]=!OPEN[d.g];nav()}
 else if(d.act=='biz'){sb.classList.remove('o');bizView()}
@@ -567,7 +582,7 @@ const hide=()=>{$('#lg')?.remove();document.body.classList.remove('local-mode')}
 const setErr=t=>{const e=$('#er');if(e){e.className='er bad';e.textContent=t}};
 function loginView(){const f=screen(`<label>Email</label><input name="email" type="email" autocomplete="username" required>${pwField('password','Password','current-password')}<div class="row" style="justify-content:space-between;align-items:center"><a href="#" class="lnk" id="fp">Forgot password?</a><button class="btn">Sign in</button></div>`);
 f.querySelector('#fp').onclick=e=>{e.preventDefault();forgotView()};
-f.onsubmit=async e=>{e.preventDefault();const v=Object.fromEntries(new FormData(f));try{const r=await call('/api/auth/login','POST',v);TOK=r.token;USER=r.user;BIZS=r.businesses||[];sessionStorage.setItem('bmy_session_token',TOK);sessionStorage.setItem('bmy_session_businesses',JSON.stringify(BIZS));BIZ=BIZS.length==1&&!USER.is_super_admin?BIZS[0].business_id:0;sessionStorage.setItem('bmy_biz',BIZ);boot()}catch(x){setErr(x.message)}}}
+f.onsubmit=async e=>{e.preventDefault();const v=Object.fromEntries(new FormData(f));try{const r=await call('/api/auth/login','POST',v);TOK=r.token;USER=r.user;BIZS=r.businesses||[];sessionStorage.setItem('bmy_session_token',TOK);sessionStorage.setItem('bmy_session_user',JSON.stringify(USER));sessionStorage.setItem('bmy_session_businesses',JSON.stringify(BIZS));BIZ=BIZS.length==1&&!USER.is_super_admin?BIZS[0].business_id:0;sessionStorage.setItem('bmy_biz',BIZ);boot()}catch(x){setErr(x.message)}}}
 function setupPasswordView(){const token=new URLSearchParams(location.search).get('setup_token')||'';const f=screen(`<h3>Set your BMY password</h3><p style="color:var(--mu)">Choose a new password. It must be at least 8 characters.</p>${pwField('new','New password (8+ characters)','new-password')}${pwField('again','Confirm new password','new-password')}<div class="row"><button class="btn">Save password</button></div>`);f.onsubmit=async e=>{e.preventDefault();if(f.new.value.length<8)return setErr('Password must be at least 8 characters.');if(f.new.value!==f.again.value)return setErr('The passwords do not match.');try{const r=await call('/api/auth/complete-password-setup','POST',{token,password:f.new.value});history.replaceState({},document.title,location.pathname);const m=$('#er');m.className='er ok';m.textContent=r.message;const b=document.createElement('button');b.type='button';b.className='btn';b.textContent='Go to sign in';b.onclick=loginView;f.append(b)}catch(x){setErr(x.message)}}}
 function forgotView(){const f=screen(`<h3>Forgot your password?</h3><p style="color:var(--mu);margin:6px 0 0">Enter your email. If you have an active BMY account, we will email you a secure password reset link.</p><label>Email</label><input name="email" type="email" autocomplete="username" required><div class="row" style="justify-content:space-between"><button type="button" class="btn g" id="bk">Back to sign in</button><button class="btn">Send request</button></div>`);
 f.querySelector('#bk').onclick=loginView;
@@ -580,11 +595,11 @@ function logout(){plat=false;TOK='';USER=null;BIZ=0;ROLE='';sessionStorage.clear
 const ym=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')};
 const pwKey=()=>'bmy_pw_'+(USER?.user_id??USER?.email??'u');
 function markPwDone(){try{localStorage.setItem(pwKey(),ym())}catch(e){}}
-function monthlyReminder(){if(!USER||new Date().getDate()!==1)return;let done='';try{done=localStorage.getItem(pwKey())}catch(e){}if(done===ym())return;if($('#pwr'))return;
+function monthlyReminder(){if(LOCAL_MODE||!USER||new Date().getDate()!==1)return;let done='';try{done=localStorage.getItem(pwKey())}catch(e){}if(done===ym())return;if($('#pwr'))return;
 const m=document.createElement('div');m.className='m';m.id='pwr';m.innerHTML=`<form><h3>Monthly security reminder</h3><p style="color:var(--mu)">It is the 1st of the month. Changing your password regularly keeps your business data safe. Would you like to change it now?</p><div class="row"><button type="button" class="btn g" id="lt">Remind me later</button><button type="button" class="btn" id="nw">Change password</button></div></form>`;
 document.body.append(m);m.querySelector('#lt').onclick=()=>m.remove();m.querySelector('#nw').onclick=()=>{m.remove();pwChange()}}
 async function boot(){busyOn();try{await boot0()}finally{busyOff()}}
-async function boot0(){if(new URLSearchParams(location.search).has("setup_token")){setupPasswordView();return}hide();if(TOK&&!USER){try{USER=(await call('/api/auth/verify')).user;BIZS=JSON.parse(sessionStorage.getItem('bmy_session_businesses')||'[]')}catch(e){TOK=''}}
+async function boot0(){if(new URLSearchParams(location.search).has("setup_token")){setupPasswordView();return}hide();if(TOK&&!USER){let cachedUser=null,cachedCfg=null;try{cachedUser=JSON.parse(sessionStorage.getItem('bmy_session_user')||'null');cachedCfg=BIZ?JSON.parse(sessionStorage.getItem('bmy_local_cfg_'+BIZ)||'null'):null}catch(e){}if(cachedUser&&cachedCfg?.mode==='local_sales'){USER=cachedUser;BIZS=JSON.parse(sessionStorage.getItem('bmy_session_businesses')||'[]')}else{try{USER=(await call('/api/auth/verify')).user;sessionStorage.setItem('bmy_session_user',JSON.stringify(USER));BIZS=JSON.parse(sessionStorage.getItem('bmy_session_businesses')||'[]')}catch(e){TOK=''}}}
 if(!TOK)return loginView();if(USER.must_change_password)return pwView();
 if(USER.is_super_admin&&!BIZ){plat=true;try{await loadPlat();nav();go('padm');monthlyReminder()}catch(e){screen('<p>'+esc(e.message)+'</p><div class="row"><button type="button" class="btn g" id="lo">Log out</button></div>').querySelector('#lo').onclick=logout}return}
 plat=false;if(!USER.is_super_admin&&!BIZS.some(b=>b.business_id==BIZ))return bizView();
