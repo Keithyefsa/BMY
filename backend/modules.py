@@ -9,6 +9,7 @@ Money and stock changes run in one database transaction.
 import datetime
 import decimal
 import json
+import re
 import secrets
 import hashlib
 from html import escape as html_escape
@@ -1539,13 +1540,13 @@ def ensure_schema():
 def gpc_unpack(raw):
     if isinstance(raw, dict) and "gpc_db_v2" in raw:
         db = raw.get("gpc_db_v2") or {}
-        return {"owner": db.get("owner"), "agents": db.get("agents", []), "stock": db.get("stock", []),
+        return {"owner": db.get("owner"), "owner_user": db.get("owner_user"), "owner_email": db.get("owner_email"), "agents": db.get("agents", []), "stock": db.get("stock", []),
                 "pays": db.get("pays", []), "receipts": raw.get("gpc_receipts_v1", []), "next_no": raw.get("gpc_next_v1", 1)}
     return raw or {"owner": None, "agents": [], "stock": [], "pays": [], "receipts": [], "next_no": 1}
 
 
 def gpc_pack(state):
-    return {"gpc_db_v2": {"owner": state.get("owner"), "agents": state.get("agents", []), "stock": state.get("stock", []), "pays": state.get("pays", [])},
+    return {"gpc_db_v2": {"owner": state.get("owner"), "owner_user": state.get("owner_user"), "owner_email": state.get("owner_email"), "agents": state.get("agents", []), "stock": state.get("stock", []), "pays": state.get("pays", [])},
             "gpc_receipts_v1": state.get("receipts", []), "gpc_next_v1": state.get("next_no", 1)}
 
 @bp.get("/api/platform/gpc")
@@ -1561,6 +1562,7 @@ def platform_gpc_overview():
         agents = state.get("agents", [])
         return {
             "enabled": bool(row["enabled"]), "initialized": bool(state.get("owner")),
+            "admin_user": state.get("owner_user") or "owner", "admin_email": state.get("owner_email") or "",
             "agents": len(agents), "active_agents": sum(1 for a in agents if a.get("on")),
             "stock": len(stock), "available_stock": sum(1 for x in stock if not x.get("sold")),
             "receipts": len(receipts),
@@ -1598,7 +1600,7 @@ def platform_gpc_reset_owner():
     body = request.get_json(silent=True) or {}
     password = body.get("password")
     if not isinstance(password, str) or len(password) < 8:
-        raise Bad("Owner password must contain at least 8 characters.")
+        raise Bad("Admin password must contain at least 8 characters.")
     digest = generate_password_hash(password)
     def go(cur):
         row = one(cur, "SELECT state FROM gpc_system WHERE system_id=1 FOR UPDATE")
@@ -1607,7 +1609,31 @@ def platform_gpc_reset_owner():
         state = gpc_unpack(row["state"])
         state["owner"] = digest
         cur.execute("UPDATE gpc_system SET state=%s::jsonb, version=version+1, updated_at=CURRENT_TIMESTAMP WHERE system_id=1", (json.dumps(gpc_pack(state)),))
-        return {"status": "ok", "message": "GPC owner password reset."}
+        return {"status": "ok", "message": "GPC admin password reset."}
+    return run(go)
+
+
+@bp.post("/api/platform/gpc/admin")
+@platform_admin
+def platform_gpc_update_admin():
+    body = request.get_json(silent=True) or {}
+    username = str(body.get("username") or "").strip().lower()
+    email = str(body.get("email") or "").strip().lower()
+    if not re.fullmatch(r"[a-z0-9._-]{3,}", username):
+        raise Bad("Admin username needs 3+ letters, numbers, dots, dashes or underscores.")
+    if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise Bad("Enter a valid admin email or leave it blank.")
+    def go(cur):
+        row = one(cur, "SELECT state FROM gpc_system WHERE system_id=1 FOR UPDATE")
+        if not row:
+            raise Bad("GPC has not been initialized.", 404)
+        state = gpc_unpack(row["state"])
+        if any(a.get("user") == username for a in state.get("agents", [])):
+            raise Bad("An agent already uses that username.", 409)
+        state["owner_user"] = username
+        state["owner_email"] = email or None
+        cur.execute("UPDATE gpc_system SET state=%s::jsonb, version=version+1, updated_at=CURRENT_TIMESTAMP WHERE system_id=1", (json.dumps(gpc_pack(state)),))
+        return {"status": "ok", "message": "GPC admin username and email updated.", "admin_user": username, "admin_email": email}
     return run(go)
 
 
