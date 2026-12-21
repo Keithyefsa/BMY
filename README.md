@@ -17,7 +17,7 @@ BMY is a full business management system on the existing Flask API and Neon Post
 - **HR and payroll:** employees, attendance, leave, payroll with NSSF and PAYE settings, editable payslips and salary payments.
 - **Reports:** sales, stock, purchases, finance, receivables, payables, assets, profit by product, returns and HR, with CSV export.
 - **Settings:** business profile, users (roles, suspend, reset password), editable role permissions, audit log and plan overview.
-- **Platform console (super admin):** create, edit, activate and deactivate businesses, change plans, edit owner names and login emails, transfer business ownership to an existing or new BMY account, reset owner passwords and handle password requests.
+- **Platform console (super admin):** create, edit, activate and deactivate businesses, change plans, edit owner names and login emails, transfer business ownership to an existing or new BMY account, reset owner passwords, handle password requests, and manage the separate Gentle Phone Center (GPC) application.
 - **Email:** Brevo transactional sending for password setup/reset links, optional temporary-password emails, and direct customer messages from the customer list. Email attempts are recorded in `email_log`.
 - **Lists:** every list has search, date filters and paging.
 
@@ -52,6 +52,7 @@ BMY/
 │   ├── auth.py
 │   ├── database.py
 │   ├── extensions.py
+│   ├── gpc.py
 │   ├── migration.sql
 │   ├── modules.py
 │   ├── permissions.py
@@ -79,13 +80,13 @@ Configure these environment variables in Render:
 
 - `DATABASE_URL`: the connection string for the existing Neon database.
 - `BMY_SECRET_KEY`: the existing Flask signing secret. Keep the current value so existing sessions remain valid.
-- `FRONTEND_ORIGINS`: `https://bmy.yefsatech.online` (add any other exact trusted frontend origins only if needed).
+- `FRONTEND_ORIGINS`: `https://bmy.yefsatech.online` (the backend also explicitly permits `https://gpc.yefsatech.online` for the GPC frontend).
 - `BREVO_API_KEY`: the private Brevo API key.
 - `BREVO_SENDER_EMAIL`: `admin@yefsatech.online`.
 - `BREVO_SENDER_NAME`: `BMY`.
 - `BMY_FRONTEND_URL`: `https://bmy.yefsatech.online`.
 
-The frontend currently calls `https://bmy-api.yefsatech.online`. If that API domain changes, update the `API` constant in the script section of `index.html`.
+The BMY and GPC frontends call `https://bmy-api.yefsatech.online`. GPC uses separate `/api/gpc/*` endpoints and isolated `gpc_system` storage in the same Neon database. The BMY platform console manages GPC service status, agents, owner/agent password resets, and receipts. The GPC API preserves its legacy SHA-256 password digest formats and original storage keys for compatibility. This legacy digest is weaker than modern salted password hashing; migrate credentials in a planned future upgrade rather than silently changing the existing format. The frontend currently calls `https://bmy-api.yefsatech.online`. If that API domain changes, update the `API` constant in the script section of `index.html`.
 
 ## Database safety
 
@@ -97,3 +98,7 @@ This application uses the existing database. Do not run schema reset scripts, `D
 The backend sends password setup/reset links and, when explicitly selected by an administrator, temporary passwords. Setup links expire after two hours and are single-use. Customer messages can be sent from the customer list. All sends use the authenticated `admin@yefsatech.online` sender and are recorded in `email_log`. The API key must remain in Render environment variables and must never be committed to GitHub.
 
 Brevo is an outbound transactional email provider; it does not provide an inbox for `admin@yefsatech.online`.
+
+
+## Gentle Phone Center integration
+GPC uses the existing Neon database through the BMY backend. GPC owner and agent passwords are hashed server-side with the same Werkzeug `generate_password_hash` / `check_password_hash` format used by BMY accounts. The browser never stores or receives password hashes. GPC data is stored in the isolated `gpc_system` table.
