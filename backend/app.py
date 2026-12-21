@@ -9,6 +9,7 @@ from auth import auth
 from extensions import limiter
 from permissions import require_business_access
 from modules import bp as modules_bp, ensure_schema
+from gpc import bp as gpc_bp
 
 
 app = Flask(__name__)
@@ -18,11 +19,14 @@ origins = [
     for origin in os.getenv("FRONTEND_ORIGINS", "*").split(",")
     if origin.strip()
 ]
+if "*" not in origins and "https://gpc.yefsatech.online" not in origins:
+    origins.append("https://gpc.yefsatech.online")
 
 CORS(app, resources={r"/api/*": {"origins": origins}})
 limiter.init_app(app)
 app.register_blueprint(auth)
 app.register_blueprint(modules_bp)
+app.register_blueprint(gpc_bp)
 
 try:
     ensure_schema()

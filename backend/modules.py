@@ -1534,3 +1534,140 @@ def ensure_schema():
     with get_db_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(sql)
+
+# ------------------------------------------------------------------ GPC management (platform console only)
+def gpc_unpack(raw):
+    if isinstance(raw, dict) and "gpc_db_v2" in raw:
+        db = raw.get("gpc_db_v2") or {}
+        return {"owner": db.get("owner"), "agents": db.get("agents", []), "stock": db.get("stock", []),
+                "pays": db.get("pays", []), "receipts": raw.get("gpc_receipts_v1", []), "next_no": raw.get("gpc_next_v1", 1)}
+    return raw or {"owner": None, "agents": [], "stock": [], "pays": [], "receipts": [], "next_no": 1}
+
+
+def gpc_pack(state):
+    return {"gpc_db_v2": {"owner": state.get("owner"), "agents": state.get("agents", []), "stock": state.get("stock", []), "pays": state.get("pays", [])},
+            "gpc_receipts_v1": state.get("receipts", []), "gpc_next_v1": state.get("next_no", 1)}
+
+@bp.get("/api/platform/gpc")
+@platform_admin
+def platform_gpc_overview():
+    def go(cur):
+        row = one(cur, "SELECT enabled, state, updated_at FROM gpc_system WHERE system_id=1")
+        if not row:
+            return {"enabled": True, "initialized": False, "agents": 0, "active_agents": 0, "stock": 0, "receipts": 0, "sales_total": 0, "updated_at": None}
+        state = gpc_unpack(row["state"])
+        receipts = state.get("receipts", [])
+        stock = state.get("stock", [])
+        agents = state.get("agents", [])
+        return {
+            "enabled": bool(row["enabled"]), "initialized": bool(state.get("owner")),
+            "agents": len(agents), "active_agents": sum(1 for a in agents if a.get("on")),
+            "stock": len(stock), "available_stock": sum(1 for x in stock if not x.get("sold")),
+            "receipts": len(receipts),
+            "sales_total": sum(sum(float(i.get("price") or 0) for i in r.get("items", [])) for r in receipts),
+            "updated_at": row["updated_at"].isoformat() if row.get("updated_at") else None
+        }
+    return run(go)
+
+
+@bp.get("/api/platform/gpc/data")
+@platform_admin
+def platform_gpc_data():
+    def go(cur):
+        row = one(cur, "SELECT enabled, state FROM gpc_system WHERE system_id=1")
+        state = gpc_unpack((row or {}).get("state"))
+        agents = [{k: v for k, v in a.items() if k != "pw"} for a in state.get("agents", [])]
+        return {"enabled": bool(row["enabled"]) if row else True, "agents": agents,
+                "stock": state.get("stock", []), "pays": state.get("pays", []),
+                "receipts": state.get("receipts", []), "initialized": bool(state.get("owner"))}
+    return run(go)
+
+
+@bp.post("/api/platform/gpc/status")
+@platform_admin
+def platform_gpc_status():
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body.get("enabled"), bool):
+        raise Bad("GPC status must be enabled or disabled.")
+    return run(lambda cur: (cur.execute("UPDATE gpc_system SET enabled=%s, updated_at=CURRENT_TIMESTAMP WHERE system_id=1", (body["enabled"],)), {"status": "ok", "enabled": body["enabled"]})[1])
+
+
+@bp.post("/api/platform/gpc/reset-owner")
+@platform_admin
+def platform_gpc_reset_owner():
+    body = request.get_json(silent=True) or {}
+    password = body.get("password")
+    if not isinstance(password, str) or len(password) < 8:
+        raise Bad("Owner password must contain at least 8 characters.")
+    digest = generate_password_hash(password)
+    def go(cur):
+        row = one(cur, "SELECT state FROM gpc_system WHERE system_id=1 FOR UPDATE")
+        if not row:
+            raise Bad("GPC has not been initialized.", 404)
+        state = gpc_unpack(row["state"])
+        state["owner"] = digest
+        cur.execute("UPDATE gpc_system SET state=%s::jsonb, version=version+1, updated_at=CURRENT_TIMESTAMP WHERE system_id=1", (json.dumps(gpc_pack(state)),))
+        return {"status": "ok", "message": "GPC owner password reset."}
+    return run(go)
+
+
+@bp.post("/api/platform/gpc/agents/<int:agent_id>/reset")
+@platform_admin
+def platform_gpc_reset_agent(agent_id):
+    body = request.get_json(silent=True) or {}
+    password = body.get("password")
+    if not isinstance(password, str) or len(password) < 8:
+        raise Bad("Agent password must contain at least 8 characters.")
+    def go(cur):
+        row = one(cur, "SELECT state FROM gpc_system WHERE system_id=1 FOR UPDATE")
+        if not row:
+            raise Bad("GPC has not been initialized.", 404)
+        state = gpc_unpack(row["state"])
+        agent = next((a for a in state.get("agents", []) if int(a.get("id", -1)) == agent_id), None)
+        if not agent:
+            raise Bad("GPC agent not found.", 404)
+        agent["pw"] = generate_password_hash(password)
+        cur.execute("UPDATE gpc_system SET state=%s::jsonb, version=version+1, updated_at=CURRENT_TIMESTAMP WHERE system_id=1", (json.dumps(gpc_pack(state)),))
+        return {"status": "ok", "message": "Agent password reset."}
+    return run(go)
+
+
+@bp.post("/api/platform/gpc/agents/<int:agent_id>/status")
+@platform_admin
+def platform_gpc_agent_status(agent_id):
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body.get("enabled"), bool):
+        raise Bad("Agent status is invalid.")
+    def go(cur):
+        row = one(cur, "SELECT state FROM gpc_system WHERE system_id=1 FOR UPDATE")
+        if not row:
+            raise Bad("GPC has not been initialized.", 404)
+        state = gpc_unpack(row["state"])
+        agent = next((a for a in state.get("agents", []) if int(a.get("id", -1)) == agent_id), None)
+        if not agent:
+            raise Bad("GPC agent not found.", 404)
+        agent["on"] = body["enabled"]
+        cur.execute("UPDATE gpc_system SET state=%s::jsonb, version=version+1, updated_at=CURRENT_TIMESTAMP WHERE system_id=1", (json.dumps(gpc_pack(state)),))
+        return {"status": "ok", "enabled": body["enabled"]}
+    return run(go)
+
+
+@bp.delete("/api/platform/gpc/receipts/<path:receipt_id>")
+@platform_admin
+def platform_gpc_delete_receipt(receipt_id):
+    def go(cur):
+        row = one(cur, "SELECT state FROM gpc_system WHERE system_id=1 FOR UPDATE")
+        if not row:
+            raise Bad("GPC has not been initialized.", 404)
+        state = gpc_unpack(row["state"])
+        receipt = next((r for r in state.get("receipts", []) if str(r.get("id")) == str(receipt_id)), None)
+        if not receipt:
+            raise Bad("Receipt not found.", 404)
+        for item in receipt.get("items", []):
+            stock = next((x for x in state.get("stock", []) if str(x.get("id")) == str(item.get("sid"))), None)
+            if stock:
+                stock["sold"] = False
+        state["receipts"] = [r for r in state.get("receipts", []) if str(r.get("id")) != str(receipt_id)]
+        cur.execute("UPDATE gpc_system SET state=%s::jsonb, version=version+1, updated_at=CURRENT_TIMESTAMP WHERE system_id=1", (json.dumps(gpc_pack(state)),))
+        return {"status": "ok", "message": "Receipt deleted and stock restored."}
+    return run(go)

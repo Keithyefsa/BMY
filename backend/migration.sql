@@ -268,3 +268,16 @@ CREATE TABLE IF NOT EXISTS platform_business_customizations (
 ALTER TABLE products ADD COLUMN IF NOT EXISTS barcode VARCHAR(64);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_products_business_barcode
     ON products(business_id, barcode) WHERE barcode IS NOT NULL AND barcode <> '';
+
+-- ---- GPC (Gentle Phone Center): isolated state store, safe to run repeatedly
+CREATE TABLE IF NOT EXISTS gpc_system (
+    system_id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (system_id = 1),
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    state JSONB NOT NULL DEFAULT '{"gpc_db_v2":{"owner":null,"agents":[],"stock":[],"pays":[]},"gpc_receipts_v1":[],"gpc_next_v1":1}'::jsonb,
+    version BIGINT NOT NULL DEFAULT 1,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+ALTER TABLE gpc_system ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1;
+INSERT INTO gpc_system (system_id, enabled, state)
+VALUES (1, TRUE, '{"gpc_db_v2":{"owner":null,"agents":[],"stock":[],"pays":[]},"gpc_receipts_v1":[],"gpc_next_v1":1}'::jsonb)
+ON CONFLICT (system_id) DO NOTHING;
