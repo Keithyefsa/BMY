@@ -1,7 +1,7 @@
 // BMY service worker: caches the app shell so BMY opens instantly and installs as an app.
 // Business data is never cached: calls to the API always go to the network.
-const CACHE = "bmy-shell-v8";
-const SHELL = ["./", "./index.html", "./manifest.json", "./yefsatech-icon-192.png", "./yefsatech-icon-512.png", "./bmy-share-preview.jpg"];
+const CACHE = "bmy-shell-v10";
+const SHELL = ["./", "./index.html", "./manifest.json", "./yefsatech-icon-192.png", "./yefsatech-icon-512.png", "./y-icon-192.png", "./y-icon-512.png", "./y-icon-maskable-512.png", "./y-icon-apple.png", "./bmy-share-preview.jpg"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
