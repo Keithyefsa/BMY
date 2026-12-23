@@ -18,7 +18,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 bp = Blueprint("gpc", __name__)
 TOKEN_MAX_AGE = 12 * 60 * 60
-DEFAULT_STATE = {"owner": None, "owner_user": None, "owner_email": None, "agents": [], "stock": [], "pays": [], "receipts": [], "next_no": 1}
+DEFAULT_STATE = {"owner": None, "owner_user": None, "owner_email": None, "owner_name": None, "agents": [], "stock": [], "pays": [], "receipts": [], "next_no": 1}
 LEGACY_DB_KEY = "gpc_db_v2"
 LEGACY_RECEIPTS_KEY = "gpc_receipts_v1"
 LEGACY_NEXT_KEY = "gpc_next_v1"
@@ -28,7 +28,7 @@ def unpack_state(raw):
     """Read either the exact legacy localStorage-key layout or the API shape."""
     if isinstance(raw, dict) and LEGACY_DB_KEY in raw:
         db = raw.get(LEGACY_DB_KEY) or {}
-        return {"owner": db.get("owner"), "owner_user": db.get("owner_user"), "owner_email": db.get("owner_email"), "agents": db.get("agents", []),
+        return {"owner": db.get("owner"), "owner_user": db.get("owner_user"), "owner_email": db.get("owner_email"), "owner_name": db.get("owner_name"), "agents": db.get("agents", []),
                 "stock": db.get("stock", []), "pays": db.get("pays", []),
                 "receipts": raw.get(LEGACY_RECEIPTS_KEY, []),
                 "next_no": raw.get(LEGACY_NEXT_KEY, 1)}
@@ -37,7 +37,7 @@ def unpack_state(raw):
 
 def pack_state(state):
     """Persist under the original browser storage keys for exact format continuity."""
-    return {LEGACY_DB_KEY: {"owner": state.get("owner"), "owner_user": state.get("owner_user"), "owner_email": state.get("owner_email"), "agents": state.get("agents", []),
+    return {LEGACY_DB_KEY: {"owner": state.get("owner"), "owner_user": state.get("owner_user"), "owner_email": state.get("owner_email"), "owner_name": state.get("owner_name"), "agents": state.get("agents", []),
                             "stock": state.get("stock", []), "pays": state.get("pays", [])},
             LEGACY_RECEIPTS_KEY: state.get("receipts", []),
             LEGACY_NEXT_KEY: state.get("next_no", 1)}
@@ -59,10 +59,8 @@ USER_RE = re.compile(r"[a-z0-9._-]{3,}")
 def admin_names(state):
     """Names the admin can sign in with. Accounts created before admin usernames
     existed keep working with "owner" (and the new label "admin")."""
-    names = {state.get("owner_user"), (state.get("owner_email") or "").lower() or None}
-    if not state.get("owner_user"):
-        names |= {"owner", "admin"}
-    return {n for n in names if n}
+    email = str(state.get("owner_email") or state.get("owner_user") or "").strip().lower()
+    return {email} if email else set()
 
 
 def load_system(cur, lock=False):
@@ -124,8 +122,9 @@ def public_state(state, actor=None):
     out["owner"] = None
     out.pop("owner_user", None)
     out.pop("owner_email", None)
+    out.pop("owner_name", None)
     if actor and actor.get("kind") == "owner":
-        out["admin"] = {"user": state.get("owner_user") or "owner", "email": state.get("owner_email") or ""}
+        out["admin"] = {"user": state.get("owner_user") or "", "email": state.get("owner_email") or "", "name": state.get("owner_name") or "GPC Admin"}
     out["agents"] = [{k: v for k, v in a.items() if k != "pw"} for a in out.get("agents", [])]
     return out
 
@@ -146,7 +145,7 @@ def status():
 @limiter.limit("5 per minute", key_func=login_rate_limit_key)
 def login():
     body = request.get_json(silent=True) or {}
-    username = str(body.get("username") or "").strip().lower()
+    username = str(body.get("email") or body.get("username") or "").strip().lower()
     password = body.get("password")
     setup = body.get("setup_owner") is True
     if not isinstance(password, str) or len(password) < 8:
@@ -160,12 +159,16 @@ def login():
                 if not state.get("owner"):
                     if not setup:
                         return jsonify({"error": "Set up the admin account first."}), 409
-                    email = str(body.get("email") or "").strip().lower()
-                    if not USER_RE.fullmatch(username) or (email and not EMAIL_RE.fullmatch(email)):
-                        return jsonify({"error": "Use a username of 3+ letters or numbers and a valid email, or leave the email blank."}), 400
+                    email = str(body.get("email") or username).strip().lower()
+                    name = str(body.get("name") or "").strip()
+                    if not name or not EMAIL_RE.fullmatch(email):
+                        return jsonify({"error": "Enter the admin full name and a valid email address."}), 400
+                    if any(str(a.get("email") or a.get("user") or "").strip().lower() == email for a in state.get("agents", [])):
+                        return jsonify({"error": "That email address is already in use."}), 409
                     state["owner"] = generate_password_hash(password)
-                    state["owner_user"] = username
-                    state["owner_email"] = email or None
+                    state["owner_user"] = email
+                    state["owner_email"] = email
+                    state["owner_name"] = name
                     version = save_system(cur, state)
                     actor = {"kind": "owner"}
                 elif setup:
@@ -173,9 +176,9 @@ def login():
                 elif username in admin_names(state) and check_password_hash(state.get("owner") or "", password):
                     actor = {"kind": "owner"}
                 else:
-                    agent = next((a for a in state.get("agents", []) if a.get("user") == username and check_password_hash(a.get("pw") or "", password)), None)
+                    agent = next((a for a in state.get("agents", []) if str(a.get("email") or a.get("user") or "").strip().lower() == username and check_password_hash(a.get("pw") or "", password)), None)
                     if not agent:
-                        return jsonify({"error": "Wrong username or password."}), 401
+                        return jsonify({"error": "Wrong email or password."}), 401
                     if not agent.get("on"):
                         return jsonify({"error": "This account is deactivated. Contact the admin."}), 403
                     actor = {"kind": "agent", "id": agent.get("id")}
@@ -214,14 +217,14 @@ def create_agent():
     body = request.get_json(silent=True) or {}
     name = str(body.get("name") or "").strip()
     phone = str(body.get("phone") or "").strip()
-    username = str(body.get("user") or "").strip().lower()
+    email = str(body.get("email") or body.get("user") or "").strip().lower()
     password = body.get("password")
     try:
         rate = max(0, int(body.get("rate") or 0))
     except (TypeError, ValueError):
         return jsonify({"error": "Invalid commission amount."}), 400
-    if not name or not phone or not re.fullmatch(r"[a-z0-9._-]{3,}", username) or username in ("owner", "admin"):
-        return jsonify({"error": "Enter valid agent details and a unique username."}), 400
+    if not name or not phone or not EMAIL_RE.fullmatch(email):
+        return jsonify({"error": "Enter the agent full name, phone and a valid email address."}), 400
     if not isinstance(password, str) or len(password) < 8:
         return jsonify({"error": "Password must contain at least 8 characters."}), 400
     try:
@@ -230,10 +233,10 @@ def create_agent():
                 enabled, state, version = load_system(cur, lock=True)
                 if not enabled:
                     return jsonify({"error": "GPC is deactivated."}), 403
-                if username in admin_names(state) or any(a.get("user") == username for a in state.get("agents", [])):
-                    return jsonify({"error": "That username is already in use."}), 409
+                if email in admin_names(state) or any(str(a.get("email") or a.get("user") or "").strip().lower() == email for a in state.get("agents", [])):
+                    return jsonify({"error": "That email address is already in use."}), 409
                 agent = {"id": int(time.time() * 1000000) + secrets.randbelow(1000), "name": name, "phone": phone,
-                         "user": username, "pw": generate_password_hash(password), "rate": rate, "on": True}
+                         "user": email, "email": email, "pw": generate_password_hash(password), "rate": rate, "on": True}
                 state.setdefault("agents", []).append(agent)
                 version = save_system(cur, state)
         return jsonify({"status": "created", "agent": {k: v for k, v in agent.items() if k != "pw"}, "version": version}), 201
@@ -305,6 +308,11 @@ def agent_state_is_safe(old, new, actor):
         items = receipt.get("items", [])
         if not items:
             return False
+        try:
+            if int(receipt.get("com") or 0) != sum(max(0, int(item.get("commission") or 0)) for item in items):
+                return False
+        except (TypeError, ValueError):
+            return False
         seen_ids = set()
         for item in items:
             sid = str(item.get("sid"))
@@ -313,6 +321,11 @@ def agent_state_is_safe(old, new, actor):
             if sid in seen_ids or sid in all_sold_ids or not before or before.get("sold") is True or str(before.get("ag")) != aid:
                 return False
             if not sold_stock or str(sold_stock.get("ag")) != aid or sold_stock.get("sold") is not True:
+                return False
+            try:
+                if int(item.get("commission") or 0) != max(0, int(before.get("commission") or 0)):
+                    return False
+            except (TypeError, ValueError):
                 return False
             seen_ids.add(sid)
             all_sold_ids.add(sid)
@@ -355,6 +368,7 @@ def put_state():
                 incoming["owner"] = old.get("owner")
                 incoming["owner_user"] = old.get("owner_user")
                 incoming["owner_email"] = old.get("owner_email")
+                incoming["owner_name"] = old.get("owner_name")
                 if actor["kind"] == "agent":
                     if not agent_state_is_safe(old, incoming, actor):
                         return jsonify({"error": "Agents can only record their own sales."}), 403
@@ -380,3 +394,29 @@ def put_state():
     except Exception:
         current_app.logger.exception("GPC state save failed")
         return jsonify({"error": "Unable to save GPC data."}), 500
+
+
+@bp.post("/api/gpc/admin/profile")
+@require_owner
+def update_admin_profile():
+    body = request.get_json(silent=True) or {}
+    name = str(body.get("name") or "").strip()
+    email = str(body.get("email") or "").strip().lower()
+    if not name or not EMAIL_RE.fullmatch(email):
+        return jsonify({"error": "Enter a full name and valid email address."}), 400
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                enabled, state, version = load_system(cur, lock=True)
+                if not enabled:
+                    return jsonify({"error": "GPC is deactivated."}), 403
+                if any(str(a.get("email") or a.get("user") or "").strip().lower() == email for a in state.get("agents", [])):
+                    return jsonify({"error": "That email address is already in use."}), 409
+                state["owner_name"] = name
+                state["owner_user"] = email
+                state["owner_email"] = email
+                version = save_system(cur, state)
+        return jsonify({"status": "ok", "version": version}), 200
+    except Exception:
+        current_app.logger.exception("GPC admin profile update failed")
+        return jsonify({"error": "Unable to update admin profile."}), 500

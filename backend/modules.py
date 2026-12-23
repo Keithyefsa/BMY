@@ -1540,13 +1540,13 @@ def ensure_schema():
 def gpc_unpack(raw):
     if isinstance(raw, dict) and "gpc_db_v2" in raw:
         db = raw.get("gpc_db_v2") or {}
-        return {"owner": db.get("owner"), "owner_user": db.get("owner_user"), "owner_email": db.get("owner_email"), "agents": db.get("agents", []), "stock": db.get("stock", []),
+        return {"owner": db.get("owner"), "owner_user": db.get("owner_user"), "owner_email": db.get("owner_email"), "owner_name": db.get("owner_name"), "agents": db.get("agents", []), "stock": db.get("stock", []),
                 "pays": db.get("pays", []), "receipts": raw.get("gpc_receipts_v1", []), "next_no": raw.get("gpc_next_v1", 1)}
     return raw or {"owner": None, "agents": [], "stock": [], "pays": [], "receipts": [], "next_no": 1}
 
 
 def gpc_pack(state):
-    return {"gpc_db_v2": {"owner": state.get("owner"), "owner_user": state.get("owner_user"), "owner_email": state.get("owner_email"), "agents": state.get("agents", []), "stock": state.get("stock", []), "pays": state.get("pays", [])},
+    return {"gpc_db_v2": {"owner": state.get("owner"), "owner_user": state.get("owner_user"), "owner_email": state.get("owner_email"), "owner_name": state.get("owner_name"), "agents": state.get("agents", []), "stock": state.get("stock", []), "pays": state.get("pays", [])},
             "gpc_receipts_v1": state.get("receipts", []), "gpc_next_v1": state.get("next_no", 1)}
 
 @bp.get("/api/platform/gpc")
@@ -1562,7 +1562,7 @@ def platform_gpc_overview():
         agents = state.get("agents", [])
         return {
             "enabled": bool(row["enabled"]), "initialized": bool(state.get("owner")),
-            "admin_user": state.get("owner_user") or "owner", "admin_email": state.get("owner_email") or "",
+            "admin_user": state.get("owner_user") or "", "admin_email": state.get("owner_email") or "", "admin_name": state.get("owner_name") or "", "admin_name": state.get("owner_name") or "",
             "agents": len(agents), "active_agents": sum(1 for a in agents if a.get("on")),
             "stock": len(stock), "available_stock": sum(1 for x in stock if not x.get("sold")),
             "receipts": len(receipts),
@@ -1617,23 +1617,25 @@ def platform_gpc_reset_owner():
 @platform_admin
 def platform_gpc_update_admin():
     body = request.get_json(silent=True) or {}
-    username = str(body.get("username") or "").strip().lower()
+    username = str(body.get("username") or body.get("email") or "").strip().lower()
     email = str(body.get("email") or "").strip().lower()
-    if not re.fullmatch(r"[a-z0-9._-]{3,}", username):
-        raise Bad("Admin username needs 3+ letters, numbers, dots, dashes or underscores.")
-    if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
-        raise Bad("Enter a valid admin email or leave it blank.")
+    name = str(body.get("name") or body.get("full_name") or "").strip()
+    if not name:
+        raise Bad("Enter the admin full name.")
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise Bad("Enter a valid admin email address.")
     def go(cur):
         row = one(cur, "SELECT state FROM gpc_system WHERE system_id=1 FOR UPDATE")
         if not row:
             raise Bad("GPC has not been initialized.", 404)
         state = gpc_unpack(row["state"])
-        if any(a.get("user") == username for a in state.get("agents", [])):
-            raise Bad("An agent already uses that username.", 409)
-        state["owner_user"] = username
-        state["owner_email"] = email or None
+        if any(str(a.get("email") or a.get("user") or "").strip().lower() == email for a in state.get("agents", [])):
+            raise Bad("An agent already uses that email address.", 409)
+        state["owner_user"] = email
+        state["owner_email"] = email
+        state["owner_name"] = name
         cur.execute("UPDATE gpc_system SET state=%s::jsonb, version=version+1, updated_at=CURRENT_TIMESTAMP WHERE system_id=1", (json.dumps(gpc_pack(state)),))
-        return {"status": "ok", "message": "GPC admin username and email updated.", "admin_user": username, "admin_email": email}
+        return {"status": "ok", "message": "GPC admin name and email updated.", "admin_user": email, "admin_email": email, "admin_name": name}
     return run(go)
 
 
@@ -1675,6 +1677,28 @@ def platform_gpc_agent_status(agent_id):
         agent["on"] = body["enabled"]
         cur.execute("UPDATE gpc_system SET state=%s::jsonb, version=version+1, updated_at=CURRENT_TIMESTAMP WHERE system_id=1", (json.dumps(gpc_pack(state)),))
         return {"status": "ok", "enabled": body["enabled"]}
+    return run(go)
+
+
+
+@bp.delete("/api/platform/gpc/agents/<int:agent_id>")
+@platform_admin
+def platform_gpc_delete_agent(agent_id):
+    def go(cur):
+        row = one(cur, "SELECT state FROM gpc_system WHERE system_id=1 FOR UPDATE")
+        if not row:
+            raise Bad("GPC has not been initialized.", 404)
+        state = gpc_unpack(row["state"])
+        agent = next((a for a in state.get("agents", []) if int(a.get("id", -1)) == agent_id), None)
+        if not agent:
+            raise Bad("GPC agent not found.", 404)
+        # Keep historical receipts and payments for audit. Return unsold allocated stock to shop.
+        state["agents"] = [a for a in state.get("agents", []) if int(a.get("id", -1)) != agent_id]
+        for stock in state.get("stock", []):
+            if str(stock.get("ag")) == str(agent_id) and not stock.get("sold"):
+                stock["ag"] = None
+        cur.execute("UPDATE gpc_system SET state=%s::jsonb, version=version+1, updated_at=CURRENT_TIMESTAMP WHERE system_id=1", (json.dumps(gpc_pack(state)),))
+        return {"status": "deleted", "agent_id": agent_id}
     return run(go)
 
 
