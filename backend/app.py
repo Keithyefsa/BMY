@@ -270,13 +270,6 @@ def business_dashboard(business_id):
         }), 500
 
 
-if __name__ == "__main__":
-    app.run(
-        host="0.0.0.0",
-        port=int(os.getenv("PORT", 5000)),
-        debug=False
-    )
-
 
 @app.route(
     "/api/business/<int:business_id>/stock",
@@ -405,3 +398,10 @@ def create_stock_movement(business_id):
     except Exception:
         app.logger.exception("Stock movement could not be saved")
         return jsonify({"error": "Unable to save this stock movement."}), 500
+
+if __name__ == "__main__":
+    app.run(
+        host="0.0.0.0",
+        port=int(os.getenv("PORT", 5000)),
+        debug=False
+    )

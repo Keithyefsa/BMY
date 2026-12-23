@@ -1562,7 +1562,7 @@ def platform_gpc_overview():
         agents = state.get("agents", [])
         return {
             "enabled": bool(row["enabled"]), "initialized": bool(state.get("owner")),
-            "admin_user": state.get("owner_user") or "", "admin_email": state.get("owner_email") or "", "admin_name": state.get("owner_name") or "", "admin_name": state.get("owner_name") or "",
+            "admin_user": state.get("owner_user") or "", "admin_email": state.get("owner_email") or "", "admin_name": state.get("owner_name") or "",
             "agents": len(agents), "active_agents": sum(1 for a in agents if a.get("on")),
             "stock": len(stock), "available_stock": sum(1 for x in stock if not x.get("sold")),
             "receipts": len(receipts),
